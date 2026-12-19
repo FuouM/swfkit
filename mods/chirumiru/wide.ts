@@ -15,7 +15,7 @@
 // - The end card uses the whole 4:3 stage: there the picture is the stage height, widened to 16:9.
 import type { DrawPath, Filter, LineStyle, Matrix, Rect, Rgba, Shape } from '../../src/format/doc';
 import { IDENTITY } from '../../src/format/reader';
-import { box, invert, mul, union } from '../../src/geom';
+import { box, homMul, invert, mul, union } from '../../src/geom';
 import { defineMod, object, type Box } from '../../src/mod';
 import type { Instance } from '../../src/play';
 import { glow, mapPath, mapShape, pathBox, rect, shapeOf, solid, subpaths, subset, widen } from '../kit';
@@ -685,7 +685,14 @@ export default defineMod({
       if (centred) {
         const [lo, hi] = centred.depths;
         for (const c of f.root.children.values()) if (c.depth >= lo && c.depth <= hi && !BOXES.has(c.char)) depths.push(c.depth);
-        for (const d of depths) f.edit({ path: [d] }, (c) => { c.matrix = { ...c.matrix, ty: c.matrix.ty - CENTRE }; });
+        // an object under a 3D tween draws through its homography: it moves up too
+        const up = { ...IDENTITY, ty: -CENTRE };
+        for (const d of depths) {
+          f.edit({ path: [d] }, (c) => {
+            c.matrix = { ...c.matrix, ty: c.matrix.ty - CENTRE };
+            if (c.persp) c.persp = homMul(up, c.persp);
+          });
+        }
         depths.length = 0;
       }
       if (rise) {
