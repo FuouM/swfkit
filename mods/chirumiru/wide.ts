@@ -258,6 +258,10 @@ const SHOTS: readonly Shot[] = [
   // the white ground of the close up of Cirno and of her words: its left part is the white outline of Cirno, which
   // ends; a white box under it fills the picture
   { from: 2412, to: 2474, fill: { depth: 135.5, color: [255, 255, 255, 255] } },
+  // the fairies behind Cirno among the 9s (ground 430) pan left. Grown tick by tick to cover the picture, the ground
+  // zoomed and moved down as it panned, with a jump at 1832. It grows once for the whole shot, about a point near its
+  // right edge, so that it covers the picture at the first and the last tick, and it pans as in the movie
+  { from: 1824, to: 1851, scale: { path: [173], s: 1.18, at: [5200, 0] } },
   // the picture of Marisa, Cirno and Rinnosuke pans down: it grows evenly about its centre to cover the picture
   { from: 2936, to: 2972, scale: { path: [125], s: 1.33 } },
   // the rays of light behind Cirno with her arms up (93 s): a mask of rays (morph 752, root depth 132) over a white
