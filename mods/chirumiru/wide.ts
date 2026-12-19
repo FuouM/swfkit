@@ -66,16 +66,32 @@ const SWEEPS = new Map([[126, 1.35]]);
 /** The spell card banners: they sit at the top right of the band (they come in from the bottom). They keep their
  *  place at the right edge of the picture, and their height maps from the band onto the picture. */
 const BANNERS = new Set([302, 346, 395, 405]);
-/** The title shots: the movie centres them in the band. The picture shows more above the band than below it, so the
- *  objects of these shots (root depths `lo`..`hi`) move up by `CENTRE` after they grow. Then they are centred in the
- *  picture. Boxes of one colour that fill the band (`BOXES`) stay: they cover the picture. */
+/** The shots that the movie centres in the band, with nothing cut at its bottom edge (titles, words, a can, a menu).
+ *  The picture shows more above the band than below it, so the objects of these shots (root depths `lo`..`hi`) move
+ *  up by `CENTRE` after they grow. Then they are centred in the picture. Boxes of one colour that fill the band
+ *  (`BOXES`) stay: they cover the picture. */
 const CENTRED: readonly { from: number; to: number; depths: readonly [number, number] }[] = [
+  // the wall of CHIRUMIRU CIRNO with the arm of Cirno, then with the can
+  { from: 16, to: 59, depths: [5, 6] },
+  { from: 96, to: 139, depths: [5, 6] },
   // "Presented by Conagusuri" over rays
   { from: 140, to: 214, depths: [3, 5] },
   // the credits and the title over rays
   { from: 494, to: 814, depths: [125, 150] },
+  // Cirno down in the spotlight, with the menu of the game
+  { from: 1456, to: 1478, depths: [126, 148] },
   // "Fe", "Mineral", "Vitamin C", "The strongest"
   { from: 1773, to: 1823, depths: [126, 133] },
+  // Cirno, Mokou and the bucket
+  { from: 1852, to: 1913, depths: [139, 161] },
+  // the television shopping: its card, then the can
+  { from: 2033, to: 2053, depths: [125, 125] },
+  { from: 2054, to: 2073, depths: [125, 128] },
+  // the wall and the can again
+  { from: 2812, to: 2855, depths: [127, 128] },
+  { from: 2892, to: 2935, depths: [127, 128] },
+  // Cirno down in the spotlight again
+  { from: 3613, to: 3635, depths: [127, 149] },
 ];
 const BOXES = new Set([1, 427]);
 const CENTRE = BAND_TOP + BAND_HEIGHT / 2 - (PICTURE.y + PICTURE.height / 2);
