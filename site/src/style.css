@@ -168,15 +168,8 @@
     overflow-wrap: anywhere;
   }
 
-  /* as pve's player: a narrow page drops the field labels of the transport */
-  @media (max-width: 720px) {
-    .pl-field span {
-      display: none;
-    }
-  }
-
-  /* ---- the phone layout (data-layout="mobile", index.html; sizes in tokens.css): one column that scrolls, the
-     picture at the width of the screen and the stage aspect on top, then the movies, then the movie info */
+  /* ---- the phone layout (data-layout="mobile", SoulWindow's layout switch; sizes in tokens.css): one column that
+     scrolls, the picture at the width of the screen and the stage aspect on top, then the movies, then the movie info */
   [data-layout='mobile'] .daw-menubar {
     height: auto;
     min-height: var(--sw-menubar-h);
@@ -258,11 +251,9 @@
     order: 3;
     max-height: none;
   }
+  /* the transport drops its field labels (SoulWindow gives the inputs 16px text, so iOS does not zoom) */
   [data-layout='mobile'] .pl-field span {
     display: none;
-  }
-  [data-layout='mobile'] :is(.input-field, select) {
-    font-size: var(--swf-input-font);
   }
   /* a narrow phone: the frame number goes (the seek bar and the time are there), so a row of the transport fits */
   @media (max-width: 480px) {

@@ -1,5 +1,13 @@
-// "Theme" drop-down of the menu bar (SoulWindow pro `.daw-menu`), copied from pve (app/src/ui/theme-menu.ts).
+// "Theme" drop-down of the menu bar (SoulWindow pro `.daw-menu`), copied from pve (app/src/ui/theme-menu.ts). It also
+// holds the layout choice of SoulWindow: Auto follows the screen.
+import type { LayoutPref } from 'soulwindow/runtime';
 import { sw } from './soulwindow';
+
+const LAYOUTS: { pref: LayoutPref; label: string }[] = [
+  { pref: 'auto', label: 'Layout: Auto' },
+  { pref: 'desktop', label: 'Layout: Desktop' },
+  { pref: 'mobile', label: 'Layout: Mobile' },
+];
 
 /** Builds the menu and puts it into `host` (a `.daw-menubar` or a group in it). */
 export function mountThemeMenu(host: HTMLElement): void {
@@ -16,28 +24,39 @@ export function mountThemeMenu(host: HTMLElement): void {
   menu.append(btn, pop);
   host.append(menu);
 
-  const items = Object.entries(sw.themes).map(([id, def]) => {
+  const radio = (text: string, on: () => boolean, pick: () => void) => {
     const item = document.createElement('button');
     item.className = 'daw-menu-item';
     item.setAttribute('role', 'menuitemradio');
     const check = document.createElement('span');
     check.className = 'daw-menu-check';
     const label = document.createElement('span');
-    label.textContent = def.label;
+    label.textContent = text;
     item.append(check, label, document.createElement('span'));
     item.addEventListener('click', () => {
-      sw.setTheme(id);
+      pick();
       close();
     });
     pop.append(item);
-    return { id, item, check };
-  });
+    return { item, check, on };
+  };
+
+  // "System" follows the OS theme until the user picks one
+  const items = [
+    radio('System', () => sw.themePref() === 'system', () => sw.setTheme('system')),
+    ...Object.entries(sw.themes).map(([id, def]) => radio(def.label, () => sw.themePref() === id, () => sw.setTheme(id))),
+  ];
+  const sep = document.createElement('div');
+  sep.className = 'daw-menu-sep';
+  sep.setAttribute('role', 'separator');
+  pop.append(sep);
+  for (const { pref, label } of LAYOUTS) items.push(radio(label, () => sw.layoutPref() === pref, () => sw.setLayout(pref)));
 
   const sync = () => {
-    for (const { id, item, check } of items) {
-      const on = sw.theme() === id;
-      item.setAttribute('aria-checked', String(on));
-      check.textContent = on ? '✓' : '';
+    for (const { item, check, on } of items) {
+      const v = on();
+      item.setAttribute('aria-checked', String(v));
+      check.textContent = v ? '✓' : '';
     }
   };
   const open = () => {

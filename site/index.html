@@ -4,17 +4,6 @@
 <meta charset="utf-8" />
 <title>swfkit player</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<script>
-  // The phone layout: data-layout="mobile" on <html> on narrow windows, phones held sideways and touch tablets, set before
-  // the first paint and again when the window changes. TODO(soulwindow): SoulWindow v1.1's `layout: 'auto'` does this
-  // with the same query (MOBILE_QUERY); the player is on v0.5.2, so the page does it, and style.css has the sizes.
-  (function () {
-    var mq = window.matchMedia('(max-width: 768px), (max-height: 550px) and (orientation: landscape), (pointer: coarse) and (max-width: 1024px)');
-    var set = function () { document.documentElement.setAttribute('data-layout', mq.matches ? 'mobile' : 'desktop'); };
-    set();
-    if (mq.addEventListener) mq.addEventListener('change', set);
-  })();
-</script>
 <link rel="icon" href="data:," />
 </head>
 <body>

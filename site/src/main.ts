@@ -11,9 +11,9 @@
 // Home/End, 0-9 a tenth of the movie, PageUp/PageDown the movie before/after, Up/Down volume, M mute, L loop, < and >
 // speed, F fullscreen, comma and period one frame back and on (they pause). Render video writes the movie to an MP4
 // file (render.ts): Esc cancels it.
-// On a phone (data-layout="mobile", index.html) the page is one column. A tap on the picture plays or pauses at once; in
-// fullscreen a tap first shows the transport, which hides again while the movie plays. Where the browser has no element
-// fullscreen (Safari on iPhone), the frame covers the window instead.
+// On a phone (data-layout="mobile", SoulWindow's layout switch) the page is one column. A tap on the picture plays or
+// pauses at once; in fullscreen a tap first shows the transport, which hides again while the movie plays. Where the
+// browser has no element fullscreen (Safari on iPhone), the frame covers the window instead.
 import './style.css';
 import * as THREE from 'three';
 import { SOUND_FILE, type Matrix, type Rgba, type SwfDoc } from '../../src/format/doc';
@@ -30,6 +30,7 @@ import { INDEX_FILE, type MovieEntry } from '../../tools/pages/movies';
 import { fmtTime, ICON, timeSeek } from './fs-controls';
 import { mountModsMenu } from './mods-menu';
 import { pickRenderFile, renderVideo } from './render';
+import { sw } from './soulwindow';
 import { mountThemeMenu } from './theme-menu';
 
 const BG: Rgba = [0, 0, 0, 255];
@@ -631,7 +632,7 @@ list.addEventListener('click', (e) => {
   if (!m) return;
   void openMovie(m);
   // the phone layout has the list under the picture: the picture comes back into view
-  if (document.documentElement.dataset.layout === 'mobile') frameBox.closest('.swf-monitor')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  if (sw.layout() === 'mobile') frameBox.closest('.swf-monitor')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
 });
 filter.addEventListener('input', renderList);
 for (const [sel, key] of [[rendererSel, 'renderer'], [resSel, 'res']] as const) {
