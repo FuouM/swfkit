@@ -10,4 +10,34 @@
     --swf-bar-pad-y: 5px;
     --swf-vol-w: 80px;
   }
+
+  /* The phone layout (data-layout="mobile", set by index.html): Apple HIG sizes in the same WinForms look.
+     TODO(soulwindow): these are the sizes of SoulWindow v1.1's mobile layout (css/density.css, [data-layout="mobile"]),
+     which the player gets for free once it moves off v0.5.2; then only the --swf-* lines stay. */
+  :root[data-layout='mobile'] {
+    --font-xs: 11px;
+    --font-sm: 13px;
+    --font-md: 14px;
+    --font-lg: 16px;
+    --sw-control-h: 36px;
+    --sw-control-h-sm: 28px;
+    --sw-icon-btn: 36px;
+    --sw-row-action: 36px;
+    --sw-control-pad-x: 12px;
+    --sw-header-h: 44px;
+    --sw-menubar-h: 44px;
+    --sw-menu-item-h: 44px;
+
+    /* a thumb's target: 44px (HIG) */
+    --swf-target: 44px;
+    --swf-bar-min-h: 44px;
+    --swf-bar-pad-y: 6px;
+    --swf-vol-w: 96px;
+    /* the seek bar takes taps this far above and below it */
+    --swf-seek-hit: 10px;
+    /* the picture of a phone held sideways leaves room for the transport */
+    --swf-view-max-h: 70dvh;
+    /* inputs at 16px: iOS zooms the page into a smaller one */
+    --swf-input-font: 16px;
+  }
 }

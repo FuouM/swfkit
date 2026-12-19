@@ -23,7 +23,13 @@
     min-height: 0;
     display: flex;
     gap: var(--space-3);
-    padding: var(--space-3);
+    /* the notch and the home bar (viewport-fit=cover): nothing on a desktop */
+    padding: var(--space-3) calc(var(--space-3) + env(safe-area-inset-right, 0px)) calc(var(--space-3) + env(safe-area-inset-bottom, 0px))
+      calc(var(--space-3) + env(safe-area-inset-left, 0px));
+  }
+  .daw-menubar {
+    padding-left: calc(4px + env(safe-area-inset-left, 0px));
+    padding-right: calc(4px + env(safe-area-inset-right, 0px));
   }
 
   /* ---- the list */
@@ -52,8 +58,11 @@
     border-bottom: 1px solid var(--sys-border-dark);
     cursor: pointer;
   }
-  .swf-item:hover {
-    background: var(--sys-hover-bg);
+  /* on a touch screen the hover colour would stay on the row after a tap */
+  @media (hover: hover) {
+    .swf-item:hover {
+      background: var(--sys-hover-bg);
+    }
   }
   .swf-item[aria-current='true'] {
     background: var(--sys-hover-bg);
@@ -110,6 +119,10 @@
     min-height: 0;
     background: var(--swf-picture);
   }
+  .pl-view {
+    /* a tap plays or pauses at once: no wait for a double-tap zoom */
+    touch-action: manipulation;
+  }
   /* the drawing buffer has the stage aspect: "contain" shows it whole, with bars of the picture colour */
   .pl-view canvas {
     position: absolute;
@@ -158,6 +171,102 @@
   /* as pve's player: a narrow page drops the field labels of the transport */
   @media (max-width: 720px) {
     .pl-field span {
+      display: none;
+    }
+  }
+
+  /* ---- the phone layout (data-layout="mobile", index.html; sizes in tokens.css): one column that scrolls, the
+     picture at the width of the screen and the stage aspect on top, then the movies, then the movie info */
+  [data-layout='mobile'] .daw-menubar {
+    height: auto;
+    min-height: var(--sw-menubar-h);
+    flex-wrap: wrap;
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+  [data-layout='mobile'] .daw-menubar-right {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0 var(--space-2);
+  }
+  [data-layout='mobile'] .daw-menu-btn {
+    min-width: var(--swf-target);
+  }
+  [data-layout='mobile'] .daw-menu-pop {
+    max-width: calc(100vw - 16px);
+  }
+  /* the keys of the labels, and the menu's Fullscreen (the transport has one) */
+  [data-layout='mobile'] .pl-key,
+  [data-layout='mobile'] #menu-fullscreen {
+    display: none;
+  }
+  [data-layout='mobile'] .pl-field {
+    min-height: var(--swf-target);
+  }
+  [data-layout='mobile'] .pl-field input[type='checkbox'] {
+    width: 20px;
+    height: 20px;
+  }
+
+  [data-layout='mobile'] .swf-body {
+    flex-direction: column;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+  }
+  /* while the picture fills the screen, the page under it stays put */
+  [data-layout='mobile'] .swf-body:has(.pl-frame.is-full) {
+    overflow: hidden;
+  }
+  [data-layout='mobile'] .swf-main {
+    display: contents;
+  }
+  [data-layout='mobile'] .swf-monitor {
+    order: 1;
+    flex: none;
+    min-height: 0;
+    scroll-margin-top: var(--space-5);
+  }
+  [data-layout='mobile'] .swf-monitor .group-box-title {
+    max-width: calc(100% - 20px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  [data-layout='mobile'] .pl-view {
+    flex: none;
+    /* main.ts sets the stage aspect of the open movie */
+    aspect-ratio: var(--swf-aspect, 4 / 3);
+    max-height: var(--swf-view-max-h);
+  }
+  [data-layout='mobile'] .pl-frame:is(:fullscreen, .is-full) .pl-view {
+    aspect-ratio: auto;
+    max-height: none;
+  }
+
+  [data-layout='mobile'] .swf-list-box {
+    order: 2;
+    flex: none;
+  }
+  [data-layout='mobile'] .swf-list {
+    overflow: visible;
+  }
+  [data-layout='mobile'] .swf-item {
+    min-height: var(--swf-target);
+    justify-content: center;
+    padding: var(--space-3) var(--space-5);
+  }
+  [data-layout='mobile'] .swf-info-box {
+    order: 3;
+    max-height: none;
+  }
+  [data-layout='mobile'] .pl-field span {
+    display: none;
+  }
+  [data-layout='mobile'] :is(.input-field, select) {
+    font-size: var(--swf-input-font);
+  }
+  /* a narrow phone: the frame number goes (the seek bar and the time are there), so a row of the transport fits */
+  @media (max-width: 480px) {
+    [data-layout='mobile'] :is(#chip-frame, .pl-wide) {
       display: none;
     }
   }

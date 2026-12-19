@@ -3,7 +3,18 @@
 <head>
 <meta charset="utf-8" />
 <title>swfkit player</title>
-<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<script>
+  // The phone layout: data-layout="mobile" on <html> on narrow windows, phones held sideways and touch tablets, set before
+  // the first paint and again when the window changes. TODO(soulwindow): SoulWindow v1.1's `layout: 'auto'` does this
+  // with the same query (MOBILE_QUERY); the player is on v0.5.2, so the page does it, and style.css has the sizes.
+  (function () {
+    var mq = window.matchMedia('(max-width: 768px), (max-height: 550px) and (orientation: landscape), (pointer: coarse) and (max-width: 1024px)');
+    var set = function () { document.documentElement.setAttribute('data-layout', mq.matches ? 'mobile' : 'desktop'); };
+    set();
+    if (mq.addEventListener) mq.addEventListener('change', set);
+  })();
+</script>
 <link rel="icon" href="data:," />
 </head>
 <body>
@@ -13,9 +24,9 @@
     <span class="daw-menu-btn sw-muted" id="count"></span>
     <div class="daw-menubar-right" id="menu-right">
       <label class="pl-field" title="When a movie ends, the next movie of the list plays"><input type="checkbox" id="auto-next" /> Play next at end</label>
-      <button class="daw-menu-btn" id="menu-render" type="button" title="Render the movie to an MP4 file with the renderer, the RES and the mods that are on (RES Screen renders 1080p). Esc cancels">Render video</button>
-      <button class="daw-menu-btn" id="menu-copy" type="button" title="Copy the frame on screen as a PNG image (Ctrl+C)">Copy frame (Ctrl+C)</button>
-      <button class="daw-menu-btn" id="menu-fullscreen" type="button" title="Toggle fullscreen (F)">Fullscreen (F)</button>
+      <button class="daw-menu-btn" id="menu-render" type="button" title="Render the movie to an MP4 file with the renderer, the RES and the mods that are on (RES Screen renders 1080p). Esc cancels">Render<span class="pl-wide"> video</span></button>
+      <button class="daw-menu-btn" id="menu-copy" type="button" title="Copy the frame on screen as a PNG image (Ctrl+C)">Copy<span class="pl-wide"> frame</span><span class="pl-key"> (Ctrl+C)</span></button>
+      <button class="daw-menu-btn" id="menu-fullscreen" type="button" title="Toggle fullscreen (F)">Fullscreen<span class="pl-key"> (F)</span></button>
     </div>
   </header>
 
