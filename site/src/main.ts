@@ -11,6 +11,9 @@
 // Home/End, 0-9 a tenth of the movie, PageUp/PageDown the movie before/after, Up/Down volume, M mute, L loop, < and >
 // speed, F fullscreen, comma and period one frame back and on (they pause). Render video writes the movie to an MP4
 // file (render.ts): Esc cancels it.
+// On a phone (data-layout="mobile", index.html) the page is one column. A tap on the picture plays or pauses at once; in
+// fullscreen a tap first shows the transport, which hides again while the movie plays. Where the browser has no element
+// fullscreen (Safari on iPhone), the frame covers the window instead.
 import './style.css';
 import * as THREE from 'three';
 import { SOUND_FILE, type Matrix, type Rgba, type SwfDoc } from '../../src/format/doc';
@@ -161,6 +164,14 @@ let rendering: AbortController | null = null;
 
 const duration = () => (open ? open.movie.play.frames / open.movie.fps : 0);
 
+/** The one sound element of the page, for every movie. iOS plays sound only from a tap, but an element that a tap has
+ *  started may play again later: so Play next at end can start the sound of the next movie. */
+const audioEl = new Audio();
+audioEl.preload = 'auto';
+audioEl.onended = () => { if (open?.audio === audioEl) ended(); };
+/** iOS has no volume for a page (the volume is always 1, the buttons of the phone set it): no slider there. */
+const canVolume = (() => { const a = new Audio(); a.volume = 0.5; return a.volume === 0.5; })();
+
 // the Mods and Theme menus sit before the Fullscreen item at the right of the menu bar
 const modsMenu = mountModsMenu(el('menu-right', HTMLDivElement), async (ids) => {
   const o = open;
@@ -301,6 +312,8 @@ function attachRenderer(o: Open, render = false) {
   }
   gpuCanvas.hidden = !useGpu;
   c2d.hidden = useGpu;
+  // the phone layout gives the picture the stage aspect (style.css)
+  viewBox.style.setProperty('--swf-aspect', `${o.stage.width} / ${o.stage.height}`);
   resText.textContent = w === aw ? `[${w}\u00d7${h}]` : `[${w}\u00d7${h} \u00b7 GPU limit, asked ${aw}\u00d7${ah}]`;
   lastTick = -1;
   renderInfo(o);
@@ -324,6 +337,7 @@ function applyAudio() {
   const silent = !!open && !open.audio;
   btnMute.disabled = silent;
   vol.disabled = silent;
+  vol.hidden = !canVolume;
 }
 
 /** The playback of movie `m` with the mods `ids` that it has (none: the movie's own player). */
@@ -365,9 +379,8 @@ async function openMovie(m: MovieEntry, startAt = 0, ids?: string[]) {
     };
     showMods(o);
     if (m.sound) {
-      o.audio = new Audio(`${url}${SOUND_FILE}`);
-      o.audio.preload = 'auto';
-      o.audio.onended = () => ended();
+      audioEl.src = `${url}${SOUND_FILE}`;
+      o.audio = audioEl;
     }
     attachRenderer(o);
     open = o;
@@ -560,26 +573,65 @@ new ResizeObserver(([e]) => {
   resizeTimer = window.setTimeout(resize, RESIZE_WAIT);
 }).observe(viewBox);
 
-// fullscreen takes the frame (picture and transport). Safari on iPhone has no element fullscreen.
+// fullscreen takes the frame (picture and transport). Safari on iPhone has no element fullscreen: there the frame
+// covers the window (.is-full, controls.css), and the phone is turned by hand.
 const canFull = typeof frameBox.requestFullscreen === 'function';
-btnFull.hidden = !canFull;
-menuFull.hidden = !canFull;
+const isFull = () => !!document.fullscreenElement || frameBox.classList.contains('is-full');
+/** Screen orientation lock: in the DOM typings of some TypeScript versions only. */
+type Orientation = ScreenOrientation & { lock?: (o: 'landscape') => Promise<void>; unlock?: () => void };
 function toggleFull() {
-  if (!canFull) return;
+  if (!canFull) {
+    frameBox.classList.toggle('is-full');
+    showFull();
+    return;
+  }
   if (document.fullscreenElement) void document.exitFullscreen();
-  else void frameBox.requestFullscreen();
+  else {
+    void frameBox.requestFullscreen().then(() => {
+      // a phone (Chrome on Android) turns to landscape for a wide movie; a desktop has no lock and says so
+      const o = open;
+      if (o && o.stage.width > o.stage.height && matchMedia('(pointer: coarse)').matches) {
+        (window.screen.orientation as Orientation | undefined)?.lock?.('landscape').catch(() => {});
+      }
+    }, (e: unknown) => showStatus(`Fullscreen: ${e instanceof Error ? e.message : String(e)}`, true));
+  }
 }
-document.addEventListener('fullscreenchange', () => {
-  btnFull.innerHTML = document.fullscreenElement ? ICON.fsOff : ICON.fsOn;
-  btnFull.setAttribute('aria-label', document.fullscreenElement ? 'Exit fullscreen' : 'Fullscreen');
-});
+function showFull() {
+  const on = isFull();
+  btnFull.innerHTML = on ? ICON.fsOff : ICON.fsOn;
+  btnFull.setAttribute('aria-label', on ? 'Exit fullscreen' : 'Fullscreen');
+  if (!on) {
+    (window.screen.orientation as Orientation | undefined)?.unlock?.();
+    hideControls();
+  }
+}
+document.addEventListener('fullscreenchange', showFull);
+
+/** How long the transport stays after a tap in fullscreen while the movie plays (ms). */
+const CONTROLS_SHOWN = 3000;
+let controlsTimer = 0;
+/** Shows the transport in fullscreen after a tap; it hides again after CONTROLS_SHOWN while the movie plays. */
+function showControls() {
+  controls.classList.add('is-shown');
+  clearTimeout(controlsTimer);
+  controlsTimer = window.setTimeout(() => (playing ? hideControls() : showControls()), CONTROLS_SHOWN);
+}
+function hideControls() {
+  clearTimeout(controlsTimer);
+  controls.classList.remove('is-shown');
+}
+// a tap on the shown transport keeps it shown
+controls.addEventListener('pointerdown', () => { if (controls.classList.contains('is-shown')) showControls(); });
 
 // a click on a button must not move the keyboard focus: Space and the arrows belong to the player
 for (const b of document.querySelectorAll('button')) b.addEventListener('mousedown', (e) => e.preventDefault());
 list.addEventListener('click', (e) => {
   const li = e.target instanceof Element ? e.target.closest<HTMLElement>('.swf-item') : null;
   const m = li ? shown[Number(li.dataset.i)] : undefined;
-  if (m) void openMovie(m);
+  if (!m) return;
+  void openMovie(m);
+  // the phone layout has the list under the picture: the picture comes back into view
+  if (document.documentElement.dataset.layout === 'mobile') frameBox.closest('.swf-monitor')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
 });
 filter.addEventListener('input', renderList);
 for (const [sel, key] of [[rendererSel, 'renderer'], [resSel, 'res']] as const) {
@@ -637,6 +689,7 @@ async function render() {
   const at = time();
   const locked = [listBox, controls, ...[...el('menu-right', HTMLDivElement).children].filter((c) => c !== menuRender)];
   for (const e of locked) e.toggleAttribute('inert', true);
+  const label = menuRender.innerHTML;
   menuRender.textContent = 'Cancel render (Esc)';
   attachRenderer(o, true);
   const frames = o.movie.play.frames, t0 = performance.now();
@@ -663,7 +716,7 @@ async function render() {
   } finally {
     rendering = null;
     for (const e of locked) e.toggleAttribute('inert', false);
-    menuRender.textContent = 'Render video';
+    menuRender.innerHTML = label;
     if (open === o) {
       attachRenderer(o);
       setTime(at);
@@ -686,15 +739,26 @@ function copyFrame() {
     (e: unknown) => showStatus(`Copy failed: ${e instanceof Error ? e.message : String(e)}`, true),
   );
 }
-// a click on the picture plays or pauses, a double click toggles fullscreen
+// a click on the picture plays or pauses, a double click toggles fullscreen. A tap acts at once: a phone has no double
+// click to wait for, and iOS starts the sound only inside the tap. In fullscreen a tap first shows the transport.
 let clickTimer = 0;
+let tapped = false;
+viewBox.addEventListener('pointerdown', (e) => { tapped = e.pointerType === 'touch'; });
 viewBox.addEventListener('click', () => {
   clearTimeout(clickTimer);
+  if (tapped) {
+    if (isFull() && !controls.classList.contains('is-shown')) showControls();
+    else {
+      setPlaying(!playing);
+      if (isFull()) showControls();
+    }
+    return;
+  }
   clickTimer = window.setTimeout(() => setPlaying(!playing), 220);
 });
 viewBox.addEventListener('dblclick', () => {
   clearTimeout(clickTimer);
-  toggleFull();
+  if (!tapped) toggleFull();
 });
 // the keys of pve's player; PageUp/PageDown step through the movies (pve: the sections of the song)
 document.addEventListener('keydown', (e) => {
@@ -711,6 +775,12 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (e.ctrlKey || e.altKey || e.metaKey) return;
+  // Esc leaves the fullscreen of the page as it leaves the browser's
+  if (e.key === 'Escape' && frameBox.classList.contains('is-full')) {
+    toggleFull();
+    e.preventDefault();
+    return;
+  }
   // the control keeps its own keys
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;

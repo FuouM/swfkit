@@ -26,7 +26,7 @@ swfkit contains no code of Adobe Flash Player. The plugin is only an outside ref
 
 ## Web player
 
-`site/` is a small web app that plays converted movies (the movie folders that `swfkit/node/import` writes). It has a movie list, play and pause, a seek bar, and a choice of renderer: GPU (WebGL2) or Canvas2D. The Canvas2D renderer draws on the CPU, about one second per frame, so use it for still frames. The sound of the movie (`sound.webm`) is the clock. The player reads `movies/index.json` and loads `movies/<name>/`.
+`site/` is a small web app that plays converted movies (the movie folders that `swfkit/node/import` writes). It has a movie list, play and pause, a seek bar, and a choice of renderer: GPU (WebGL2) or Canvas2D. The Canvas2D renderer draws on the CPU, about one second per frame, so use it for still frames. The sound of the movie (`sound.webm`) is the clock. The player reads `movies/index.json` and loads `movies/<name>/`. On a phone (a narrow window, a phone held sideways or a touch tablet) the page is one column: the picture at the width of the screen, then the movies, with 44px touch targets. A tap on the picture plays or pauses; in fullscreen a tap first shows the transport. Safari on iPhone has no element fullscreen, so there the picture covers the window instead.
 
 The movies are not in the repository. They go to the GitHub release `movies`, one zip archive per movie:
 
