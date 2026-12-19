@@ -10,6 +10,7 @@
 // - Things that the bars hid stay hidden: a mask outside the band clips all away, a thing that leaves at a side goes
 //   on out of the picture.
 // - The lyric line (and the other texts of the lower bar) moves up into the bottom of the picture, with an outline.
+// - Title shots (the logo, the credits, the title, the words of "Vitamin C") stay centred in the picture.
 // - `SHOTS` holds the fixes of single shots (copies of pattern rows, a stretch that a box test cannot find).
 // - The end card uses the whole 4:3 stage: there the picture is the stage height, widened to 16:9.
 import type { DrawPath, Filter, LineStyle, Matrix, Rect, Rgba, Shape } from '../../src/format/doc';
@@ -65,6 +66,19 @@ const SWEEPS = new Map([[126, 1.35]]);
 /** The spell card banners: they sit at the top right of the band (they come in from the bottom). They keep their
  *  place at the right edge of the picture, and their height maps from the band onto the picture. */
 const BANNERS = new Set([302, 346, 395, 405]);
+/** The title shots: the movie centres them in the band. The picture shows more above the band than below it, so the
+ *  objects of these shots (root depths `lo`..`hi`) move up by `CENTRE` after they grow. Then they are centred in the
+ *  picture. Boxes of one colour that fill the band (`BOXES`) stay: they cover the picture. */
+const CENTRED: readonly { from: number; to: number; depths: readonly [number, number] }[] = [
+  // "Presented by Conagusuri" over rays
+  { from: 140, to: 214, depths: [3, 5] },
+  // the credits and the title over rays
+  { from: 494, to: 814, depths: [125, 150] },
+  // "Fe", "Mineral", "Vitamin C", "The strongest"
+  { from: 1773, to: 1823, depths: [126, 133] },
+];
+const BOXES = new Set([1, 427]);
+const CENTRE = BAND_TOP + BAND_HEIGHT / 2 - (PICTURE.y + PICTURE.height / 2);
 /** The night behind the fan of Yuyuko (shape 234, at depth 3 of sprite 185): it comes up from below and zooms out
  *  (44.2..45.4 s), and its top stops at y 41 px, inside the picture. For the whole shot it grows evenly about the
  *  middle of its bottom edge, and its top goes from where the movie has it (`top0`, 132 px) to `top1` above the
@@ -667,6 +681,13 @@ export default defineMod({
       find(f.root, IDENTITY, [], tick >= END_CARD ? CARD : PICTURE);
       for (const path of shut) f.edit({ path }, (c) => { c.matrix = { ...c.matrix, ty: c.matrix.ty + FAR }; });
       for (const g of grown) f.edit({ path: g.path }, (c) => { c.matrix = g.matrix; });
+      const centred = CENTRED.find((c) => tick >= c.from && tick <= c.to);
+      if (centred) {
+        const [lo, hi] = centred.depths;
+        for (const c of f.root.children.values()) if (c.depth >= lo && c.depth <= hi && !BOXES.has(c.char)) depths.push(c.depth);
+        for (const d of depths) f.edit({ path: [d] }, (c) => { c.matrix = { ...c.matrix, ty: c.matrix.ty - CENTRE }; });
+        depths.length = 0;
+      }
       if (rise) {
         const { parent, matrix: m, night } = rise, r = night.bounds, b = box(mul(parent, m), r);
         const mid = (b.xmin + b.xmax) / 2, half = (b.xmax - b.xmin) / 2;
