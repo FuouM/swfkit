@@ -80,6 +80,8 @@ const CENTRED: readonly { from: number; to: number; depths: readonly [number, nu
   { from: 494, to: 814, depths: [125, 150] },
   // Cirno down in the spotlight, with the menu of the game
   { from: 1456, to: 1478, depths: [126, 148] },
+  // the game screen in its frame
+  { from: 1533, to: 1553, depths: [127, 162] },
   // "Fe", "Mineral", "Vitamin C", "The strongest"
   { from: 1773, to: 1823, depths: [126, 133] },
   // Cirno, Mokou and the bucket
@@ -259,8 +261,9 @@ const SHOTS: readonly Shot[] = [
   // the picture
   { from: 1662, to: 1664, push: { chars: new Set([373, 375]), dx: (t) => (t - 1661) * 600 } },
   // the frame of the game screen: four dark panels and a light cross; its outer edges go to the edges of the picture
-  // (the box in the twips of the shape, which sits at the centre of the stage), the play field and the score stay
-  { from: 1533, to: 1553, edges: { char: 306, x: [[-5120, -6827], [5120, 6827]], y: [[-2880, -4800]], paths: new Set([3, 4]) } },
+  // (the box in the twips of the shape, which sits at the centre of the stage), the play field and the score stay.
+  // The shot is centred (`CENTRED`): the frame moves up, so its bottom edge goes down by more than that
+  { from: 1533, to: 1553, edges: { char: 306, x: [[-5120, -6827], [5120, 6827]], y: [[-2880, -4800], [2880, 4100]], paths: new Set([3, 4]) } },
   // the room with the sliding doors: the doors grow up to the top of the picture (the shape sits 192 px down), the
   // floor grows to the sides of the wall, and the room grows a little across
   { from: 2013, to: 2032, edges: { char: 470, x: [[-5118, -6005], [5351, 6229]], y: [[-3006, -4800]] } },
