@@ -1,0 +1,758 @@
+// The web player, laid out as the movie page of pve with the transport and keys of pve's player (app/site/player.ts):
+// the movies of `movies/index.json` (tools/pages/pack.ts) in a list, the picked one in a monitor. A movie plays its
+// frames to play (`playRange`). Its sound (sound.webm) is the clock; a silent movie runs on the page clock. The GPU
+// renderer draws into a render target, and a full-screen pass copies it to the canvas as sRGB over black. The Canvas2D
+// renderer draws on the CPU into a second canvas.
+// The drawing buffer has the stage aspect. Its size: RES "Screen" takes the device px of the picture area (CSS px times
+// devicePixelRatio, again after each resize), a fixed height takes that many px. The GPU targets have FLASH_GRID x
+// FLASH_GRID samples per px, so a size over the WebGL limit is made smaller (the title shows it).
+// ?m=<name> opens a movie, &t=<seconds> starts it there, &mods=<id,id> turns on mods of the movie (mods/index.ts;
+// the Mods menu, kept per movie). Keys (as pve's player): Space or K play/pause, Left/Right 5 s, J back 10 s,
+// Home/End, 0-9 a tenth of the movie, PageUp/PageDown the movie before/after, Up/Down volume, M mute, L loop, < and >
+// speed, F fullscreen, comma and period one frame back and on (they pause). Render video writes the movie to an MP4
+// file (render.ts): Esc cancels it.
+import './style.css';
+import * as THREE from 'three';
+import { SOUND_FILE, type Matrix, type Rgba, type SwfDoc } from '../../src/format/doc';
+import { SwfRenderer } from '../../src/draw';
+import { FLASH_GRID, fitView } from '../../src/geom';
+import { FSPass } from '../../src/gl';
+import { GROUP_MARGIN, SwfGpuRenderer } from '../../src/gpu';
+import { loadModMedia, loadSwfMovie, videoFrames, type SwfMedia } from '../../src/library';
+import { modPlayback, type ModPlayer } from '../../src/mod';
+import { clipPlayback, frameAt, type SwfPlayer } from '../../src/play';
+import { ScanAhead, ScanPool } from '../../src/scanpool';
+import { MODS } from '../../mods/index';
+import { INDEX_FILE, type MovieEntry } from '../../tools/pages/movies';
+import { fmtTime, ICON, timeSeek } from './fs-controls';
+import { mountModsMenu } from './mods-menu';
+import { pickRenderFile, renderVideo } from './render';
+import { mountThemeMenu } from './theme-menu';
+
+const BG: Rgba = [0, 0, 0, 255];
+/** Video frames decoded ahead of the shown one during playback. */
+const VIDEO_AHEAD = 3;
+/** The wait after the last resize before the renderer gets the new size (ms). */
+const RESIZE_WAIT = 150;
+/** Playback speeds (pve's player). The sound plays faster or slower with its pitch. */
+const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
+/** The height of a render (px) when RES is Screen. */
+const RENDER_RES = 1080;
+const MOVIES = `${import.meta.env.BASE_URL}movies/`;
+const STORE = 'swfkit.player.';
+
+const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+// the choices of the page last over visits; in private mode they last until the page closes
+const store = {
+  get: (k: string) => { try { return localStorage.getItem(STORE + k); } catch { return null; } },
+  set: (k: string, v: string) => { try { localStorage.setItem(STORE + k, v); } catch { /* private mode */ } },
+};
+
+function el<T extends HTMLElement>(id: string, type: new () => T): T {
+  const e = document.getElementById(id);
+  if (!(e instanceof type)) throw new Error(`site: no #${id}`);
+  return e;
+}
+
+const gpuCanvas = el('gpu', HTMLCanvasElement);
+const c2d = el('c2d', HTMLCanvasElement);
+const ctx2d = c2d.getContext('2d')!;
+const viewBox = el('view', HTMLDivElement);
+const frameBox = el('frame', HTMLDivElement);
+const list = el('list', HTMLUListElement);
+const filter = el('filter', HTMLInputElement);
+const rendererSel = el('renderer', HTMLSelectElement);
+const resSel = el('res', HTMLSelectElement);
+const speedSel = el('speed', HTMLSelectElement);
+const vol = el('vol', HTMLInputElement);
+const autoNext = el('auto-next', HTMLInputElement);
+const btnStart = el('btn-start', HTMLButtonElement);
+const btnPrev = el('btn-prev', HTMLButtonElement);
+const btnPlay = el('btn-play', HTMLButtonElement);
+const btnFrameBack = el('btn-frame-back', HTMLButtonElement);
+const btnFrameFwd = el('btn-frame-fwd', HTMLButtonElement);
+const btnNext = el('btn-next', HTMLButtonElement);
+const btnLoop = el('btn-loop', HTMLButtonElement);
+const btnMute = el('btn-mute', HTMLButtonElement);
+const btnFull = el('btn-full', HTMLButtonElement);
+const menuFull = el('menu-fullscreen', HTMLButtonElement);
+const menuCopy = el('menu-copy', HTMLButtonElement);
+const menuRender = el('menu-render', HTMLButtonElement);
+const listBox = el('list-box', HTMLDivElement);
+const controls = el('controls', HTMLDivElement);
+const status = el('status', HTMLDivElement);
+const info = el('info', HTMLElement);
+const titleText = el('title', HTMLSpanElement);
+const countText = el('count', HTMLSpanElement);
+const resText = el('mon-res', HTMLElement);
+const fpsText = el('mon-fps', HTMLSpanElement);
+const msText = el('mon-ms', HTMLSpanElement);
+const timeNow = el('time-now', HTMLSpanElement);
+const timeTotal = el('time-total', HTMLSpanElement);
+const frameNow = el('frame-now', HTMLElement);
+const statText = el('stat', HTMLDivElement);
+
+const gl = new THREE.WebGLRenderer({ canvas: gpuCanvas, antialias: false, alpha: false });
+gl.setPixelRatio(1);
+const glc = gl.getContext();
+/** The largest GPU frame side in px: the sample targets and the group targets with their margins fit the WebGL limit. */
+const GPU_MAX = Math.floor(Math.min(gl.capabilities.maxTextureSize, Number(glc.getParameter(glc.MAX_RENDERBUFFER_SIZE))) / FLASH_GRID) - 2 * GROUP_MARGIN;
+const out = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
+// the renderer writes linear colour with straight alpha; the canvas takes sRGB over black
+const screen = new FSPass(/* glsl */ `
+uniform sampler2D src;
+void main() {
+  vec4 c = texelFetch(src, ivec2(gl_FragCoord.xy), 0);
+  vec3 l = clamp(c.rgb, 0.0, 1.0);
+  vec3 s = mix(l * 12.92, 1.055 * pow(l, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, l));
+  fragColor = vec4(s * c.a, 1.0);
+}`, { src: { value: out.texture } });
+
+interface Open {
+  movie: MovieEntry;
+  doc: SwfDoc;
+  player: SwfPlayer;
+  /** The player with the mods that are on; null: no mod is on (the player of the movie draws as it is). */
+  modded: ModPlayer | null;
+  /** The ids of the mods that are on, in the order of the list. */
+  mods: string[];
+  /** The tick of the first frame to play. */
+  offset: number;
+  media: SwfMedia;
+  /** The shown box in twips: the stage, or the box of the mods. */
+  stage: { x: number; y: number; width: number; height: number };
+  view: Matrix;
+  /** Frame px per stage twip times 20: frame px per stage px. */
+  px: number;
+  /** The drawing buffer in px. */
+  w: number;
+  h: number;
+  gpu: SwfGpuRenderer | null;
+  /** The scans ahead of playback for the GPU renderer. */
+  ahead: ScanAhead | null;
+  ref: SwfRenderer | null;
+  audio: HTMLAudioElement | null;
+  /** Video streams with a decode under way. */
+  decoding: Set<number>;
+}
+
+let movies: MovieEntry[] = [];
+let shown: MovieEntry[] = [];
+let open: Open | null = null;
+let loadSeq = 0;
+let playing = false;
+/** The time at `clockAt` (performance.now ms). Paused: the time. */
+let clockT = 0, clockAt = 0;
+let lastTick = -1;
+let looping = false;
+let volume = 1, muted = false;
+let speed = 1;
+/** Smoothed time between two shown frames and CPU time of one frame (ms), as pve's player. */
+let frameMs = 16.7, renderMs = 0, lastFrame = performance.now(), lastStats = 0;
+/** The workers that scan the fills and lines of the ticks ahead (all movies). */
+const pool = new ScanPool();
+let shownPlaying: boolean | null = null;
+/** The picture area in device px. */
+let areaW = 1, areaH = 1;
+let resizeTimer = 0;
+/** The render under way: its abort stops it. */
+let rendering: AbortController | null = null;
+
+const duration = () => (open ? open.movie.play.frames / open.movie.fps : 0);
+
+// the Mods and Theme menus sit before the Fullscreen item at the right of the menu bar
+const modsMenu = mountModsMenu(el('menu-right', HTMLDivElement), async (ids) => {
+  const o = open;
+  if (!o) return;
+  store.set(`mods.${o.movie.name}`, ids.join(','));
+  Object.assign(o, playbackOf(o.movie, o.doc, ids));
+  if (o.modded) await loadModMedia(`${MOVIES}${encodeURIComponent(o.movie.name)}/`, o.modded.doc, o.media);
+  showMods(o);
+  attachRenderer(o);
+  draw(time(), !playing);
+});
+{
+  const right = el('menu-right', HTMLDivElement);
+  mountThemeMenu(right);
+  right.append(menuFull);
+}
+
+// a drag on the seek bar pauses the movie and plays it again after; the transport stays shown in fullscreen meanwhile
+let resume = false;
+const seek = timeSeek({
+  id: 'seek',
+  onSeek: (t) => setTime(t),
+  onScrubStart: () => {
+    resume = playing;
+    if (resume) setPlaying(false);
+    controls.classList.add('is-active');
+  },
+  onScrubEnd: () => {
+    controls.classList.remove('is-active');
+    if (resume) setPlaying(true);
+  },
+});
+controls.prepend(seek.el);
+btnStart.innerHTML = ICON.start;
+btnPrev.innerHTML = ICON.prev;
+btnNext.innerHTML = ICON.next;
+btnLoop.innerHTML = ICON.loop;
+btnPlay.innerHTML = ICON.play;
+btnFrameBack.innerHTML = ICON.frameBack;
+btnFrameFwd.innerHTML = ICON.frameFwd;
+btnFull.innerHTML = ICON.fsOn;
+
+// the choices that the page keeps
+rendererSel.value = store.get('renderer') ?? 'gpu';
+resSel.value = store.get('res') ?? '0';
+autoNext.checked = store.get('autoNext') === 'on';
+speedSel.innerHTML = SPEEDS.map((s) => `<option value="${s}"${s === 1 ? ' selected' : ''}>${s}\u00d7</option>`).join('');
+
+function showStatus(msg: string, error = false) {
+  status.textContent = msg;
+  status.classList.toggle('error', error);
+  status.hidden = !msg;
+}
+
+function tags(m: MovieEntry): string {
+  const t = [fmtTime(m.play.frames / m.fps), `${m.fps} fps`, `${m.stage[0]}x${m.stage[1]}`];
+  if (m.video) t.push('<span class="swf-tag-warn">video</span>');
+  if (!m.sound) t.push('<span class="swf-tag-err">silent</span>');
+  return t.join('<span>&middot;</span>');
+}
+
+function matches(m: MovieEntry, q: string): boolean {
+  return q.split(/\s+/).filter(Boolean).every((w) => {
+    if (w === 'video') return m.video;
+    if (w === 'silent') return !m.sound;
+    return `${m.name} ${m.title}`.toLowerCase().includes(w);
+  });
+}
+
+function renderList() {
+  const q = filter.value.trim().toLowerCase();
+  shown = movies.filter((m) => matches(m, q));
+  list.innerHTML = shown.map((m, i) => `<li class="swf-item" data-i="${i}"${open?.movie === m ? ' aria-current="true"' : ''}>
+    <span class="swf-item-name" title="${esc(m.name)}">${esc(m.title)}</span>
+    <span class="swf-item-meta">${tags(m)}</span></li>`).join('');
+  countText.textContent = shown.length === movies.length ? `${movies.length} movies` : `${shown.length} of ${movies.length} movies`;
+}
+
+function renderInfo(o: Open) {
+  const m = o.movie;
+  const unsupported = (o.gpu ?? o.ref)?.unsupported ?? [];
+  const rows: [string, string][] = [
+    ['Folder', `movies/${m.name}/`],
+    ['Stage', `${m.stage[0]} x ${m.stage[1]} px, ${m.fps} fps, ${m.frames} root frames`],
+    ['Plays', `root frames ${m.play.from}..${m.play.to} (${m.play.frames} frames, ${fmtTime(m.play.frames / m.fps)})`],
+    ['Sound', m.sound ? 'sound.webm (streams and event sounds, mixed)' : 'none'],
+    ['Video', m.video ? 'embedded video' : 'none'],
+    ['Not drawn', unsupported.length ? unsupported.join(', ') : 'nothing'],
+    ['Mods', o.modded ? o.modded.mods.map((d) => d.title).join(' + ') : `none${MODS[m.name]?.length ? ' (Original)' : ''}`],
+    ['About', 'swfkit draws each frame from the shapes, texts and bitmaps of the movie, as Adobe Flash Player draws them. No ActionScript runs and no Flash Player code is used'],
+  ];
+  info.innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('');
+}
+
+function close() {
+  if (!open) return;
+  open.audio?.pause();
+  open.audio?.removeAttribute('src');
+  open.gpu?.dispose();
+  open.ahead = null;
+  for (const v of open.media.videos.values()) v.dispose();
+  open = null;
+}
+
+/** The drawing buffer of a stage `sw` x `sh` px: [w, h, asked w, asked h]. The GPU renderer gets at most GPU_MAX a side. */
+function bufferSize(sw: number, sh: number, gpu: boolean, res = Number(resSel.value)): [number, number, number, number] {
+  const s = res > 0 ? res / sh : Math.min(areaW / sw, areaH / sh);
+  const aw = Math.max(1, Math.round(sw * s)), ah = Math.max(1, Math.round(sh * s));
+  const k = gpu ? Math.min(1, GPU_MAX / aw, GPU_MAX / ah) : 1;
+  return [Math.max(1, Math.floor(aw * k)), Math.max(1, Math.floor(ah * k)), aw, ah];
+}
+
+/** Makes the renderer that the renderer select names at the size of `bufferSize`, and shows its canvas. A render
+ *  takes RENDER_RES for RES Screen and an even size (the video encoders need it). */
+function attachRenderer(o: Open, render = false) {
+  o.gpu?.dispose();
+  o.gpu = null;
+  o.ahead = null;
+  o.ref = null;
+  const useGpu = rendererSel.value === 'gpu';
+  const [bw, bh, aw, ah] = bufferSize(o.stage.width / 20, o.stage.height / 20, useGpu, render ? Number(resSel.value) || RENDER_RES : undefined);
+  const w = render ? Math.max(2, bw & ~1) : bw, h = render ? Math.max(2, bh & ~1) : bh;
+  o.w = w;
+  o.h = h;
+  o.view = fitView(o.stage, w, h);
+  o.px = o.view.a * 20;
+  if (useGpu) {
+    gl.setSize(w, h, false);
+    out.setSize(w, h);
+    o.gpu = new SwfGpuRenderer(gl, o.player, o.media, w, h);
+    o.gpu.warm();
+    // its own players run half a second ahead (as the perf page)
+    o.ahead = new ScanAhead(() => playbackOf(o.movie, o.doc, o.mods).player, pool, Math.max(6, Math.round(o.movie.fps * 0.5)));
+  } else {
+    c2d.width = w;
+    c2d.height = h;
+    o.ref = new SwfRenderer(o.player, o.media);
+  }
+  gpuCanvas.hidden = !useGpu;
+  c2d.hidden = useGpu;
+  resText.textContent = w === aw ? `[${w}\u00d7${h}]` : `[${w}\u00d7${h} \u00b7 GPU limit, asked ${aw}\u00d7${ah}]`;
+  lastTick = -1;
+  renderInfo(o);
+}
+
+/** Sets volume, mute and speed on the sound of the open movie, and shows them. */
+function applyAudio() {
+  const a = open?.audio;
+  if (a) {
+    a.volume = volume;
+    a.muted = muted;
+    a.playbackRate = speed;
+    // as pve's player: the pitch goes with the speed
+    a.preservesPitch = false;
+  }
+  vol.value = String(muted ? 0 : volume);
+  const off = muted || volume === 0;
+  btnMute.innerHTML = off ? ICON.mute : ICON.vol;
+  btnMute.classList.toggle('daw-on', off);
+  btnMute.setAttribute('aria-label', off ? 'Unmute' : 'Mute');
+  const silent = !!open && !open.audio;
+  btnMute.disabled = silent;
+  vol.disabled = silent;
+}
+
+/** The playback of movie `m` with the mods `ids` that it has (none: the movie's own player). */
+function playbackOf(m: MovieEntry, doc: SwfDoc, ids: readonly string[]): Pick<Open, 'player' | 'modded' | 'mods' | 'offset' | 'stage'> {
+  const mods = (MODS[m.name] ?? []).filter((d) => ids.includes(d.id));
+  if (!mods.length) {
+    const pb = clipPlayback(doc);
+    return { player: pb.player, modded: null, mods: [], offset: pb.offset, stage: doc.stage };
+  }
+  const pb = modPlayback(doc, mods);
+  return { player: pb.player, modded: pb.player, mods: mods.map((d) => d.id), offset: pb.offset, stage: pb.player.box };
+}
+
+/** Shows the mods of the open movie in the menu and the URL. */
+function showMods(o: Open) {
+  history.replaceState(null, '', `?m=${encodeURIComponent(o.movie.name)}${o.mods.length ? `&mods=${o.mods.join(',')}` : ''}`);
+  modsMenu.set(MODS[o.movie.name] ?? [], o.mods);
+}
+
+/** Opens movie `m` at `startAt` s with the mods `ids` (default: the mods kept for the movie). */
+async function openMovie(m: MovieEntry, startAt = 0, ids?: string[]) {
+  rendering?.abort();
+  const seq = ++loadSeq;
+  setPlaying(false);
+  close();
+  history.replaceState(null, '', `?m=${encodeURIComponent(m.name)}`);
+  titleText.textContent = m.title;
+  document.title = `${m.title} - swfkit player`;
+  showStatus('Loading...');
+  try {
+    const url = `${MOVIES}${encodeURIComponent(m.name)}/`;
+    const { doc, media } = await loadSwfMovie(url);
+    if (seq !== loadSeq) { for (const v of media.videos.values()) v.dispose(); return; }
+    const pb = playbackOf(m, doc, ids ?? (store.get(`mods.${m.name}`) ?? '').split(',').filter(Boolean));
+    if (pb.modded) await loadModMedia(url, pb.modded.doc, media);
+    const o: Open = {
+      movie: m, doc, ...pb,
+      media, view: fitView(doc.stage, 1, 1), px: 0, w: 1, h: 1, gpu: null, ahead: null, ref: null, audio: null, decoding: new Set(),
+    };
+    showMods(o);
+    if (m.sound) {
+      o.audio = new Audio(`${url}${SOUND_FILE}`);
+      o.audio.preload = 'auto';
+      o.audio.onended = () => ended();
+    }
+    attachRenderer(o);
+    open = o;
+    applyAudio();
+    renderList();
+    seek.setSong(duration(), []);
+    timeTotal.textContent = fmtTime(duration());
+    showStatus('');
+    clockT = 0;
+    setTime(startAt);
+  } catch (e) {
+    if (seq === loadSeq) showStatus(e instanceof Error ? e.message : String(e), true);
+  }
+}
+
+function time(): number {
+  if (!open) return 0;
+  if (!playing) return clockT;
+  if (open.audio) return open.audio.currentTime;
+  return clockT + ((performance.now() - clockAt) / 1000) * speed;
+}
+
+function setTime(t: number) {
+  t = clamp(t, 0, duration());
+  clockT = t;
+  clockAt = performance.now();
+  if (open?.audio) open.audio.currentTime = t;
+  if (!playing) draw(t, true);
+}
+
+function setPlaying(on: boolean) {
+  if (on && !open) return;
+  if (on && time() >= duration() - 0.05) setTime(0);
+  // the clock keeps the time it reached
+  clockT = time();
+  clockAt = performance.now();
+  playing = on;
+  if (open?.audio) {
+    if (on) open.audio.play().catch((e: unknown) => showStatus(`Sound: ${String(e)}`, true));
+    else { open.audio.pause(); clockT = open.audio.currentTime; }
+  }
+}
+
+/** Pauses and shows the frame `d` frames after the one on screen, inside the frames to play. */
+function stepFrame(d: number) {
+  if (!open) return;
+  setPlaying(false);
+  const fps = open.movie.fps;
+  setTime(clamp(frameAt(time(), fps) + d, 0, open.movie.play.frames - 1) / fps);
+}
+
+function setSpeed(s: number) {
+  // the page clock keeps the time it reached at the old speed
+  clockT = time();
+  clockAt = performance.now();
+  speed = s;
+  speedSel.value = String(s);
+  applyAudio();
+}
+
+function setVolume(v: number) {
+  volume = clamp(v, 0, 1);
+  muted = false;
+  applyAudio();
+}
+
+/** The end of the movie: Loop plays it again, Play next at end opens the next movie, else it stops at the start (as pve's player). */
+function ended() {
+  if (!open) return;
+  if (looping) {
+    setTime(0);
+    if (open.audio?.paused) void open.audio.play();
+    return;
+  }
+  setPlaying(false);
+  setTime(0);
+  if (autoNext.checked) step(1);
+}
+
+/** Opens the movie `d` places after the open one in the shown list (it wraps). */
+function step(d: number) {
+  if (!shown.length) return;
+  const cur = open?.movie;
+  const i = cur ? shown.indexOf(cur) : -1;
+  const next = shown[(i + d + shown.length) % shown.length]!;
+  void openMovie(next).then(() => { if (autoNext.checked && d === 1) setPlaying(true); });
+}
+
+/** Decodes the video frames of tick `tick` and a few after it. A stream with a decode under way waits for it. */
+function feedVideo(o: Open, tick: number, wait: boolean) {
+  if (!o.media.videos.size) return Promise.resolve();
+  const need = new Map<number, Set<number>>();
+  const last = o.offset + o.movie.play.frames - 1;
+  for (let k = tick; k <= Math.min(last, tick + (wait ? 0 : VIDEO_AHEAD)); k++) videoFrames(o.player.doc, o.player.at(k), need);
+  return Promise.all([...need].map(async ([id, ns]) => {
+    const v = o.media.videos.get(id);
+    if (!v || (!wait && o.decoding.has(id))) return;
+    o.decoding.add(id);
+    try { await v.load([...ns]); } finally { o.decoding.delete(id); }
+  }));
+}
+
+function draw(t: number, still: boolean) {
+  const o = open;
+  if (!o) return;
+  const tick = o.offset + Math.min(frameAt(t, o.movie.fps), o.movie.play.frames - 1);
+  if (still) {
+    // a paused frame waits for its video frames, then draws once more
+    void feedVideo(o, tick, true).then(() => { if (open === o && !playing) paint(o, tick); });
+  } else void feedVideo(o, tick, false);
+  if (tick === lastTick && !still && !o.media.videos.size) return;
+  paint(o, tick);
+}
+
+/** The view (twips to buffer px) and px (buffer px per stage px) of tick `tick`: a mod can crop or pan. */
+function viewAt(o: Open, tick: number): { view: Matrix; px: number } {
+  if (!o.modded) return { view: o.view, px: o.px };
+  const view = fitView(o.modded.view(tick), o.w, o.h);
+  return { view, px: view.a * 20 };
+}
+
+/** After the frame of `tick`: the scans of the ticks ahead (paused too, so playback starts with them in). */
+function scanAhead(o: Open, tick: number) {
+  if (o.gpu && o.ahead) o.ahead.run(o.gpu, tick, o.offset + o.movie.play.frames - 1, (t) => viewAt(o, t));
+}
+
+function paint(o: Open, tick: number) {
+  const t0 = performance.now();
+  const { view, px } = viewAt(o, tick);
+  if (o.gpu) {
+    o.gpu.begin(BG);
+    o.gpu.draw(tick, view, px);
+    o.gpu.end(out);
+    screen.render(gl, null);
+  } else if (o.ref) {
+    ctx2d.setTransform(1, 0, 0, 1, 0, 0);
+    ctx2d.fillStyle = 'black';
+    ctx2d.fillRect(0, 0, o.w, o.h);
+    o.ref.draw(ctx2d, tick, view, px);
+  }
+  scanAhead(o, tick);
+  renderMs = renderMs * 0.9 + (performance.now() - t0) * 0.1;
+  lastTick = tick;
+  frameNow.textContent = `${tick - o.offset + 1} / ${o.movie.play.frames}`;
+}
+
+function loop(now: number) {
+  requestAnimationFrame(loop);
+  frameMs = frameMs * 0.95 + (now - lastFrame) * 0.05;
+  lastFrame = now;
+  if (!open || rendering) return;
+  const t = time();
+  if (playing) {
+    if (t >= duration() && (looping || !open.audio)) ended();
+    else draw(t, false);
+  } else if (lastTick >= 0) scanAhead(open, lastTick);
+  if (shownPlaying !== playing) {
+    shownPlaying = playing;
+    btnPlay.innerHTML = playing ? ICON.pause : ICON.play;
+    btnPlay.classList.toggle('daw-on', playing);
+    btnPlay.setAttribute('aria-label', playing ? 'Pause' : 'Play');
+  }
+  timeNow.textContent = fmtTime(t);
+  seek.setTime(t);
+  if (now - lastStats < 500) return;
+  lastStats = now;
+  const fps = `${(1000 / frameMs).toFixed(0)} FPS`, ms = `${renderMs.toFixed(1)} ms`;
+  fpsText.textContent = fps;
+  msText.textContent = ms;
+  // the group box title is not on the screen in fullscreen: the bar carries the same numbers
+  statText.textContent = `${open.movie.title} \u00b7 ${open.w}\u00d7${open.h} \u00b7 ${fps} \u00b7 ${ms}${speed !== 1 ? ` \u00b7 ${speed}\u00d7` : ''}`;
+}
+
+/** Gives the renderer the size of the picture area, when RES is Screen and the size changed. */
+function resize() {
+  const o = open;
+  if (!o || rendering) return;
+  const [w, h] = bufferSize(o.stage.width / 20, o.stage.height / 20, !!o.gpu);
+  if (w === o.w && h === o.h) return;
+  attachRenderer(o);
+  draw(time(), !playing);
+}
+
+new ResizeObserver(([e]) => {
+  if (!e) return;
+  const d = e.devicePixelContentBoxSize?.[0];
+  areaW = d ? d.inlineSize : Math.round(e.contentRect.width * devicePixelRatio);
+  areaH = d ? d.blockSize : Math.round(e.contentRect.height * devicePixelRatio);
+  clearTimeout(resizeTimer);
+  resizeTimer = window.setTimeout(resize, RESIZE_WAIT);
+}).observe(viewBox);
+
+// fullscreen takes the frame (picture and transport). Safari on iPhone has no element fullscreen.
+const canFull = typeof frameBox.requestFullscreen === 'function';
+btnFull.hidden = !canFull;
+menuFull.hidden = !canFull;
+function toggleFull() {
+  if (!canFull) return;
+  if (document.fullscreenElement) void document.exitFullscreen();
+  else void frameBox.requestFullscreen();
+}
+document.addEventListener('fullscreenchange', () => {
+  btnFull.innerHTML = document.fullscreenElement ? ICON.fsOff : ICON.fsOn;
+  btnFull.setAttribute('aria-label', document.fullscreenElement ? 'Exit fullscreen' : 'Fullscreen');
+});
+
+// a click on a button must not move the keyboard focus: Space and the arrows belong to the player
+for (const b of document.querySelectorAll('button')) b.addEventListener('mousedown', (e) => e.preventDefault());
+list.addEventListener('click', (e) => {
+  const li = e.target instanceof Element ? e.target.closest<HTMLElement>('.swf-item') : null;
+  const m = li ? shown[Number(li.dataset.i)] : undefined;
+  if (m) void openMovie(m);
+});
+filter.addEventListener('input', renderList);
+for (const [sel, key] of [[rendererSel, 'renderer'], [resSel, 'res']] as const) {
+  sel.addEventListener('change', () => {
+    store.set(key, sel.value);
+    sel.blur();
+    if (!open) return;
+    attachRenderer(open);
+    draw(time(), !playing);
+  });
+}
+autoNext.addEventListener('change', () => {
+  store.set('autoNext', autoNext.checked ? 'on' : 'off');
+  autoNext.blur();
+});
+speedSel.addEventListener('change', () => {
+  setSpeed(Number(speedSel.value));
+  speedSel.blur();
+});
+vol.addEventListener('input', () => setVolume(Number(vol.value)));
+vol.addEventListener('change', () => vol.blur());
+btnMute.addEventListener('click', () => {
+  muted = !muted;
+  applyAudio();
+});
+btnLoop.addEventListener('click', () => {
+  looping = !looping;
+  btnLoop.classList.toggle('daw-on', looping);
+  btnLoop.setAttribute('aria-pressed', String(looping));
+});
+btnPlay.addEventListener('click', () => setPlaying(!playing));
+btnFrameBack.addEventListener('click', () => stepFrame(-1));
+btnFrameFwd.addEventListener('click', () => stepFrame(1));
+btnStart.addEventListener('click', () => setTime(0));
+btnPrev.addEventListener('click', () => step(-1));
+btnNext.addEventListener('click', () => step(1));
+btnFull.addEventListener('click', toggleFull);
+menuFull.addEventListener('click', toggleFull);
+menuCopy.addEventListener('click', copyFrame);
+menuRender.addEventListener('click', () => {
+  if (rendering) rendering.abort();
+  else void render();
+});
+
+/** Renders the open movie to an MP4 file, frame by frame, with the renderer, the RES and the mods that are on. The
+ *  list, the transport and the menus are off until it ends. */
+async function render() {
+  const o = open;
+  if (!o) return;
+  const file = await pickRenderFile(`${o.movie.name}${o.mods.length ? `.${o.mods.join('-')}` : ''}.mp4`);
+  if (!file || open !== o || rendering) return;
+  const job = new AbortController();
+  rendering = job;
+  setPlaying(false);
+  const at = time();
+  const locked = [listBox, controls, ...[...el('menu-right', HTMLDivElement).children].filter((c) => c !== menuRender)];
+  for (const e of locked) e.toggleAttribute('inert', true);
+  menuRender.textContent = 'Cancel render (Esc)';
+  attachRenderer(o, true);
+  const frames = o.movie.play.frames, t0 = performance.now();
+  try {
+    await renderVideo({
+      frames, fps: o.movie.fps, width: o.w, height: o.h,
+      sound: o.movie.sound ? `${MOVIES}${encodeURIComponent(o.movie.name)}/${SOUND_FILE}` : null,
+      frame: async (i) => {
+        const tick = o.offset + i;
+        await feedVideo(o, tick, true);
+        job.signal.throwIfAborted();
+        paint(o, tick);
+        return o.gpu ? gpuCanvas : c2d;
+      },
+      progress: (done) => {
+        const left = ((performance.now() - t0) / done) * (frames - done) / 1000;
+        showStatus(`Rendering ${o.w}\u00d7${o.h}: frame ${done} / ${frames}, ${fmtTime(left)} left. Esc cancels`);
+      },
+      signal: job.signal,
+    }, file);
+    showStatus(`Rendered ${file.name} (${o.w}\u00d7${o.h}, ${fmtTime((performance.now() - t0) / 1000)})`);
+  } catch (e) {
+    showStatus(job.signal.aborted ? 'Render cancelled' : `Render failed: ${e instanceof Error ? e.message : String(e)}`, !job.signal.aborted);
+  } finally {
+    rendering = null;
+    for (const e of locked) e.toggleAttribute('inert', false);
+    menuRender.textContent = 'Render video';
+    if (open === o) {
+      attachRenderer(o);
+      setTime(at);
+    }
+  }
+}
+
+/** Copies the frame on screen to the clipboard as a PNG. The WebGL canvas keeps no frame after it is shown (no
+ *  preserved drawing buffer, as that costs time on each frame), so the GPU renderer draws the frame again and the
+ *  canvas gives its image in the same task. */
+function copyFrame() {
+  const o = open;
+  if (!o || lastTick < 0) return;
+  if (o.gpu) paint(o, lastTick);
+  const canvas = o.gpu ? gpuCanvas : c2d;
+  const png = Promise.withResolvers<Blob>();
+  canvas.toBlob((b) => (b ? png.resolve(b) : png.reject(new Error('the canvas gave no image'))), 'image/png');
+  navigator.clipboard.write([new ClipboardItem({ 'image/png': png.promise })]).then(
+    () => { showStatus('Frame copied'); window.setTimeout(() => showStatus(''), 1200); },
+    (e: unknown) => showStatus(`Copy failed: ${e instanceof Error ? e.message : String(e)}`, true),
+  );
+}
+// a click on the picture plays or pauses, a double click toggles fullscreen
+let clickTimer = 0;
+viewBox.addEventListener('click', () => {
+  clearTimeout(clickTimer);
+  clickTimer = window.setTimeout(() => setPlaying(!playing), 220);
+});
+viewBox.addEventListener('dblclick', () => {
+  clearTimeout(clickTimer);
+  toggleFull();
+});
+// the keys of pve's player; PageUp/PageDown step through the movies (pve: the sections of the song)
+document.addEventListener('keydown', (e) => {
+  // a render takes no keys but Esc, which cancels it
+  if (rendering) {
+    if (e.key === 'Escape') rendering.abort();
+    e.preventDefault();
+    return;
+  }
+  // Ctrl+C copies the frame, unless the page has selected text
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'c' && !getSelection()?.toString()) {
+    copyFrame();
+    e.preventDefault();
+    return;
+  }
+  if (e.ctrlKey || e.altKey || e.metaKey) return;
+  // the control keeps its own keys
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  if (k === ' ' || k === 'k') setPlaying(!playing);
+  else if (k === 'ArrowLeft') setTime(time() - 5);
+  else if (k === 'ArrowRight') setTime(time() + 5);
+  else if (k === 'j') setTime(time() - 10);
+  else if (k === ',') stepFrame(-1);
+  else if (k === '.') stepFrame(1);
+  else if (k === 'PageUp') step(-1);
+  else if (k === 'PageDown') step(1);
+  else if (k === 'Home') setTime(0);
+  else if (k === 'End') setTime(duration() - 0.5);
+  else if (k === 'ArrowUp') setVolume(volume + 0.1);
+  else if (k === 'ArrowDown') setVolume(volume - 0.1);
+  else if (k === 'm') btnMute.click();
+  else if (k === 'f') toggleFull();
+  else if (k === 'l') btnLoop.click();
+  else if (k === '<' || k === '>') setSpeed(SPEEDS[clamp(SPEEDS.findIndex((s) => s === speed) + (k === '<' ? -1 : 1), 0, SPEEDS.length - 1)]!);
+  else if (k >= '0' && k <= '9') setTime((Number(k) / 10) * duration());
+  else return;
+  e.preventDefault();
+});
+
+{
+  const r = viewBox.getBoundingClientRect();
+  areaW = Math.max(1, Math.round(r.width * devicePixelRatio));
+  areaH = Math.max(1, Math.round(r.height * devicePixelRatio));
+}
+screen.warm(gl);
+requestAnimationFrame(loop);
+try {
+  const res = await fetch(`${MOVIES}${INDEX_FILE}`);
+  if (!res.ok) throw new Error(`No movie list at ${MOVIES}${INDEX_FILE} (HTTP ${res.status})`);
+  movies = await res.json();
+  renderList();
+  const q = new URLSearchParams(location.search);
+  const want = q.get('m');
+  const first = movies.find((m) => m.name === want) ?? movies[0];
+  const ids = q.get('mods');
+  if (first) await openMovie(first, Math.max(0, parseFloat(q.get('t') ?? '') || 0), ids === null ? undefined : ids.split(',').filter(Boolean));
+  else showStatus('The movie list is empty.');
+} catch (e) {
+  showStatus(e instanceof Error ? e.message : String(e), true);
+}

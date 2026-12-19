@@ -1,0 +1,142 @@
+# Mods
+
+A mod changes a converted movie while it plays. The web player applies it in real time. The movie folder does not change.
+
+A mod can do these things:
+
+- Show a different box than the stage. A 16:9 mod shows a 16:9 box. The box can change on each tick (a crop or a pan).
+- Add characters to the document: texts in a font of the mod, shapes, sprites.
+- Edit the display list of each tick: remove objects, change objects (matrix, colour transform, filters, visibility, character), replace characters, add objects.
+
+Mods compose. A list of mods applies in order: each mod edits the display list that the mods before it made.
+
+## Rules
+
+- The edit of a tick is a function of the tick only. Do not keep state from one tick to the next. Then a seek shows the same picture as playback.
+- Do not change the objects of the display list directly. Use the edits of `ModFrame`. They copy an object before they change it (copy on write), so the movie's own player stays correct.
+- Do the slow work once in `load` (layout of texts, new characters, sets of ids). The edit of a tick must be fast: it runs on each frame.
+- Without mods the player uses the movie's own player, with no change.
+
+## Write a mod
+
+A mod is a module in `mods/<movie>/<name>.ts`. Its default export is the result of `defineMod` (`src/mod.ts`):
+
+```ts
+import { defineMod } from '../../src/mod';
+
+export default defineMod({
+  id: 'clean',              // the name in the URL: a-z, 0-9 and -
+  title: 'No lyrics',       // the name in the Mods menu
+  movie: 'chirumiru',       // the folder name of the movie
+  load: (define, doc) => (tick, f) => {
+    if (tick > 224) f.remove({ path: [256] });
+  },
+});
+```
+
+Then add the mod to the list of its movie in `mods/index.ts`. The order of that list is the order in which the mods apply.
+
+The fields of a mod:
+
+- `stage`: a box in twips in place of the stage. Its aspect sets the size of the drawing buffer. The player shows it when the mod has no `view`. The stage of the last mod with a stage applies.
+- `clip`: the box (twips) that the renderers fill with the background colour and clip the movie to. Default: `stage`. Make it larger than `stage` when `view` goes outside `stage`.
+- `view(tick)`: the box (twips, the aspect of `stage`) that a tick shows. Default: `stage`. The view of the last mod with a view applies.
+- `pen`: the pen of the lines. Default: the pen of Flash Player, whose width is a whole number of samples. With `exact` the width and the points of a line keep their fractions, and only the points of its outline go to whole samples. Then a line that scales slowly does not get thinner or thicker by a whole sample at one tick. One mod with `exact` sets it for all lines.
+- `load(define, doc, replace)`: runs once when the playback starts. `define(c)` adds character `c` to the document and returns it with its new id (the ids come after those of the movie). `replace(id, c)` puts character `c` in place of character `id`: the objects keep their character id, and the mods after this one see `c`. `doc` has the characters of the movie and of the mods. `load` returns the edit of a tick: `(tick, f) => void`. Tick 0 shows the first frame to play.
+
+## The edits of a tick
+
+`f` is a `ModFrame`. Its edits select objects with a `Match`:
+
+- `path`: the depths from the root. `[87, 13]` is the object at depth 13 in the object at depth 87 of the root.
+- `under`: without `path`, the edit looks at all objects below the object at these depths. Default: the whole display list.
+- `char`: a character id or a set of ids.
+- `name`: the instance name of the object.
+
+The edits:
+
+- `f.edit(match, fn)`: `fn` gets a copy of each matched object and changes it. An object of a 3D motion tween has `persp`, a homography from its twips to the twips of its parent. The renderers then draw it by `persp` and do not use `matrix`, so change `persp` to move or scale it.
+- `f.remove(match)`: removes the matched objects and their children.
+- `f.swap(map)`: gives the objects of each character `k` of the map the character `map.get(k)`. The object keeps its place, colour transform, filters and frames. Use it for characters of the same kind (a text for a text).
+- `f.add(obj, under)`: adds an object as a child of the object at the depths `under` (default: the root). Make the object once in `load` with `object({ char, depth, matrix })`.
+- `f.at(path)` and `f.root`: read the display list. Do not change what they give.
+
+## Text
+
+`text(str, font, x, y, style)` makes a static text: lines split at `\n`, the first baseline at `y`, each line placed at `x` by `style.align` (stage px). `style.size` is the em in px, `style.leading` the distance of two baselines, `style.colors` a colour for each line. Define the font first, then the text: `const t = define(text('Hello', define(FONT), 0, 0, { size: 20, color: [255, 255, 255, 255] }))`. `textWidth(line, font, size)` gives the width of a line in px.
+
+The text draws through the same glyph code as the texts of the movie.
+
+### The kit of the mods
+
+`mods/kit.ts` has the helpers that the mods of this repository share:
+
+- `layout(en, font, area, size, align, colors, keep)`: an English text in the box of a Japanese text. It keeps the baselines of the Japanese lines (`keep`), or it shrinks and wraps the text to fit the box. `linesOf(t)` gives the baselines, colours and ems of the lines of a Japanese text.
+- `revealSteps(t, lines, total)`: the texts of a line that shows glyph by glyph, one text for each step.
+- `textOf(doc, id, who)` and `shapeOf(doc, id, who)`: a character of the movie of the right kind, or an error.
+- `glow(color, blur, strength)`: an outline as a glow filter.
+- `subset(shape, keep)`: a shape with only some of its contours, for example without the contours of Japanese glyphs.
+- `composer(define, composed, filters)`: an edit that puts a sprite in place of each object of some shapes. `composed` gives the children of each sprite (`children` and `kid`), for example the art of the shape without its glyphs and an English text. `filters` gives more filters for the sprite of a shape. Each sprite gets its own list of children, so a later edit of one sprite does not change the others.
+- `widen(shape, cx, k, part)`: a shape that is `k` times wider about `cx`. `part` is one contour or a set of contours that widen together.
+- `fontOf(doc, id, who)`: a font of the movie with a layout. When a font of the movie has all Latin letters, its English texts look as the texts of the movie do.
+
+### Lettering
+
+`mods/letter.ts` makes logos and big words: `lettering(str, style)` gives a shape of the glyph outlines of `str`, centred on `style.x`, `style.y` (px).
+
+- `face`: a colour, or a linear gradient (`{ stops, angle }`) over the box of the lettering. `faceOf(i)` gives another face to some letters.
+- `edges`: outlines under the face, the lowest first. Each edge is `px` wide outside the face, and can move (`dx`, `dy`: a shadow) or repeat in `steps` (an extrusion). An edge of the colour of the face makes thin letters bold.
+- `slant`, `turn`, `warp`: an italic lean, a turn of the whole, a change of each point. `each(i)` moves, turns and scales one letter.
+- `width` shrinks the lettering to a width. `lineScale` gives each line its own size. `wordSpace` sets the width of a space.
+- Each glyph fills by the nonzero rule, as fonts do, so strokes that overlap stay filled.
+
+`letterShapes(str, style)` gives one shape for each letter, at its place in the lettering: for words that build up letter by letter. `joinShapes(shapes)` draws shapes as one.
+
+### Fonts
+
+`tools/fonts/font.ts` converts a TrueType or OpenType file into a font of the document (glyph outlines, codes, advances; 20480 units an em, as DefineFont3). It writes a TypeScript module:
+
+```sh
+bun tools/fonts/font.ts tools/fonts/VarelaRound-Regular.ttf mods/fonts/round.ts --name ROUND --family "Swfkit Round" --license "<copyright and license line>"
+```
+
+- `--chars` sets the characters to keep. Default: printable ASCII, Latin-1 and common typographic punctuation. The tool names the characters that the font does not have.
+- Cubic curves become quadratic curves. Kerning is not kept.
+- Use only fonts with a license that allows this, such as the SIL Open Font License. Keep the license file with the output. When the font has a Reserved Font Name, give the output a new name (`--family`): a converted subset is a Modified Version.
+
+The bundled font `mods/fonts/round.ts` ("Swfkit Round") has the glyphs of Varela Round (Copyright 2023 The Varela Round Project Authors), SIL Open Font License 1.1. The license is in `mods/fonts/OFL.txt`. The source file is in `tools/fonts/`.
+
+The display fonts for lettering are subsets of fonts from Google Fonts, each with its license file in `mods/fonts/`:
+
+| Module | Name | Source | License |
+|---|---|---|---|
+| `heavy.ts` | Swfkit Heavy | Dela Gothic One | SIL OFL 1.1 (`OFL-DelaGothic.txt`) |
+| `pop.ts` | Swfkit Pop | Mochiy Pop One | SIL OFL 1.1 (`OFL-Mochiypop.txt`) |
+| `cute.ts` | Swfkit Cute | Hachi Maru Pop | SIL OFL 1.1 (`OFL-HachiMaruPop.txt`) |
+| `hand.ts` | Swfkit Hand | Yomogi | SIL OFL 1.1 (`OFL-Yomogi.txt`) |
+| `marker.ts` | Swfkit Marker | Permanent Marker | Apache License 2.0 (`LICENSE-PermanentMarker.txt`) |
+| `mincho.ts` | Swfkit Mincho | Shippori Mincho B1 ExtraBold | SIL OFL 1.1 (`OFL-ShipporiMincho.txt`) |
+
+The source files are large (they have the Japanese glyphs) and are not in the repository. Get them from `https://github.com/google/fonts` (`ofl/<name>/` or `apache/<name>/`) to convert them again.
+
+## The web player
+
+- The Mods menu in the menu bar shows Original and the mods of the open movie. Original turns all mods off. A check box turns one mod on or off. The mods apply in the order of the menu.
+- The player keeps the choice for each movie.
+- `&mods=english,wide` in the URL turns on these mods. `&mods=` turns them all off.
+
+## Check a mod
+
+`site/sheet.html` draws a contact sheet with the GPU renderer: `sheet.html?m=<movie>&mods=<id,id>&ticks=0..3797/60&w=320`. `ticks` is a list (`10,20,30`) or a range with a step. Look at every shot of the movie with the mods on.
+
+## The mods of chirumiru
+
+- `english`: English texts in place of all Japanese static texts: the lyric line, the speech bubbles, the credits, the game screens, the end card. An English text gets the place, motion, colour transform, filters and frames of the Japanese text. The lines that show glyph by glyph show the English line letter by letter at the same rate.
+- `clean`: no lyric line.
+- `wide`: 16:9. The mod extends the picture. It does not crop or zoom. The movie draws its picture in a 16:9 band (y 48..336 px) between two black bars. The mod removes the bars and the black frame round the stage, and shows 683 x 384 px: the stage width and 85 px more on each side, the band and 96 px more above it. The bottom of the band is the bottom of the picture, because most figures stand on it or are cut there.
+  - Plain boxes and gradients that reach the edges of the band stretch to the edges of the picture. Art keeps its form: a list names how each detailed shape grows (evenly: word walls, painted backgrounds, pictures; about the centre: rays and stripes; at its outer edges only: frames, the room, the TV). There are no blurred copies.
+  - A shape inside a sprite that the `english` mod composes (a picture with patches and English labels) grows with the whole sprite, so the labels stay on the picture.
+  - Patterns repeat at their own period: each row of the 9s gets copies one row length to each side, and more rows above the band.
+  - Speech bubbles keep their form, so the text stays in the middle of the bubble.
+  - The lyric line moves up into the bottom of the picture, with an outline. In shots with text at the bottom of the picture (dialogue, a numbered list), it goes to the top. The note "This work is fiction" goes to the lower left corner.
+  - The end card uses the whole stage. There the mod shows the stage height, widened to 16:9.

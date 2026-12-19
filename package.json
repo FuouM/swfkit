@@ -1,0 +1,39 @@
+{
+  "name": "swfkit",
+  "version": "0.1.0",
+  "description": "Flash movies (SWF) as data: a parser, a timeline player and GPU and Canvas2D renderers that draw as Adobe Flash Player draws. No ActionScript runs.",
+  "private": true,
+  "type": "module",
+  "license": "MIT OR Apache-2.0",
+  "exports": {
+    "./format": "./src/format/index.ts",
+    "./bench/*": "./bench/*.ts",
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p . && tsc -p site",
+    "test": "bun test",
+    "bench": "bun bench/run.ts",
+    "site:dev": "vite -c site/vite.config.ts",
+    "site:build": "vite build -c site/vite.config.ts",
+    "pages:pack": "bun tools/pages/pack.ts",
+    "pages:unpack": "bun tools/pages/unpack.ts"
+  },
+  "peerDependencies": {
+    "three": "^0.186.0"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "@types/opentype.js": "^1.3.10",
+    "@types/three": "^0.186.0",
+    "fflate": "0.8.3",
+    "opentype.js": "1.3.4",
+    "soulwindow": "github:FuouM/soulwindow#v0.5.2",
+    "three": "^0.186.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.0"
+  },
+  "dependencies": {
+    "mediabunny": "^1.66.8"
+  }
+}

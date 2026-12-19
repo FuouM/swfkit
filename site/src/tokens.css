@@ -1,0 +1,13 @@
+/* The tokens of the player page. The only site file with literal colours and sizes; the rest use these, --sys-*,
+   --sw-*, --space-* and --font-* (SoulWindow). The sizes are those of pve's player. */
+@layer app {
+  :root {
+    /* picture content: the frame around the stage is black, as in Flash Player */
+    --swf-picture: black;
+    --swf-list-w: 320px;
+    --swf-monitor-min-h: 160px;
+    --swf-bar-min-h: 38px;
+    --swf-bar-pad-y: 5px;
+    --swf-vol-w: 80px;
+  }
+}

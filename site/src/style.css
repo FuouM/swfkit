@@ -1,0 +1,164 @@
+/* The player page (index.html), laid out as pve's movie page (app/src/ui/styles/swf.css) with the frame of pve's player
+   (app/site/player.css): SoulWindow, the page tokens, the transport (controls.css), then the page's own rules. */
+@import 'soulwindow/css';
+@import 'soulwindow/css/pro/daw.css';
+@import './tokens.css';
+@import './controls.css';
+
+@layer app {
+  /* the page toggles controls with the `hidden` attribute; a SoulWindow rule (layer pro) that sets display must not undo it */
+  [hidden] {
+    display: none;
+  }
+
+  .pl-res {
+    color: var(--sys-border-focus);
+  }
+  .pl-fps {
+    color: var(--sw-ok);
+  }
+
+  .swf-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    gap: var(--space-3);
+    padding: var(--space-3);
+  }
+
+  /* ---- the list */
+  .swf-list-box {
+    flex: 0 0 var(--swf-list-w);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .swf-filter {
+    margin: var(--space-3);
+  }
+  .swf-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .swf-item {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    padding: var(--space-2) var(--space-3);
+    border-bottom: 1px solid var(--sys-border-dark);
+    cursor: pointer;
+  }
+  .swf-item:hover {
+    background: var(--sys-hover-bg);
+  }
+  .swf-item[aria-current='true'] {
+    background: var(--sys-hover-bg);
+    box-shadow: inset 3px 0 0 var(--sys-border-focus);
+  }
+  .swf-item-name {
+    font: var(--font-md) var(--sw-font-mono);
+    color: var(--sys-text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .swf-item-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    font: var(--font-xs) var(--sw-font-mono);
+    color: var(--sys-text-muted);
+  }
+  .swf-tag-warn {
+    color: var(--sw-warn);
+  }
+  .swf-tag-err {
+    color: var(--sw-err);
+  }
+
+  /* ---- the monitor and the info under it */
+  .swf-main {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+  .swf-monitor {
+    flex: 1 1 auto;
+    min-height: var(--swf-monitor-min-h);
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* ---- the frame: picture on top, transport underneath. Fullscreen takes the frame (controls.css) */
+  .pl-frame {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--sys-control-bg);
+  }
+  .pl-view {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    background: var(--swf-picture);
+  }
+  /* the drawing buffer has the stage aspect: "contain" shows it whole, with bars of the picture colour */
+  .pl-view canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+  .swf-status {
+    position: absolute;
+    left: var(--space-3);
+    top: var(--space-3);
+    padding: var(--space-2) var(--space-3);
+    background: var(--sys-control-bg);
+    font: var(--font-sm) var(--sw-font-mono);
+    color: var(--sys-text-primary);
+  }
+  .swf-status.error {
+    color: var(--sw-err);
+  }
+
+  .swf-info-box {
+    flex: 0 0 auto;
+    max-height: 30%;
+    display: flex;
+    flex-direction: column;
+  }
+  .swf-info {
+    min-height: 0;
+    overflow-y: auto;
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: var(--space-1) var(--space-5);
+    margin: var(--space-3);
+    font: var(--font-sm) var(--sw-font-mono);
+  }
+  .swf-info dt {
+    color: var(--sys-text-muted);
+  }
+  .swf-info dd {
+    margin: 0;
+    color: var(--sys-text-primary);
+    overflow-wrap: anywhere;
+  }
+
+  /* as pve's player: a narrow page drops the field labels of the transport */
+  @media (max-width: 720px) {
+    .pl-field span {
+      display: none;
+    }
+  }
+}
