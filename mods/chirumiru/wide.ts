@@ -222,6 +222,9 @@ const SHOTS: readonly Shot[] = [
   { from: 215, to: 493, copies: RING_COPIES },
   // the old picture with the told tale: the box of the tale stays at the right edge of the picture
   { from: 1934, to: 1983, push: { chars: new Set([459, 463]), dx: () => 1700 } },
+  // Marisa and Reimu beside the spotlight (58.4 s): Reimu (416) is cut down the middle at x 544 px, just past the stage
+  // edge. Both move right by 67 px, so that the cut is out of the picture and Reimu stays behind Marisa's hat (417)
+  { from: 1752, to: 1772, push: { chars: new Set([416, 417]), dx: () => 1340 } },
   // the camera pans left: Patchouli leaves at the right side, but the stage edge only hides her; she goes on out of
   // the picture
   { from: 1662, to: 1664, push: { chars: new Set([373, 375]), dx: (t) => (t - 1661) * 600 } },
