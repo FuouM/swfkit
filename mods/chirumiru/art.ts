@@ -1,7 +1,6 @@
 // Art that the 16:9 picture of chirumiru needs and that the movie does not have: the bars and the stage edges hid the
 // ends of some figures, so the artist left them out. Each function gives a shape of the movie with the missing part.
-// The new parts are made of the art of the movie (a mirrored half, a ribbon or a face of another shape), so they have
-// its colours, lines and forms.
+// The new parts are drawn in the colours and pens of the movie, or taken from another shape of it (a ribbon).
 import type { DrawPath, FillStyle, LineStyle, PathData, Rgba, Shape, SwfDoc } from '../../src/format/doc';
 import { union } from '../../src/geom';
 import { mapPath, pathBox, shapeOf, subpaths, type Move } from '../kit';
@@ -30,12 +29,6 @@ export function redraw(s: Shape, r: Redraw): Shape {
 const whole = (f: Move): Move => (x, y) => {
   const [a, b] = f(x, y);
   return [Math.round(a), Math.round(b)];
-};
-
-/** A closed contour through `points`. */
-const polygon = (points: readonly (readonly [number, number])[]): PathData => {
-  const [first, ...rest] = points as [readonly [number, number], ...(readonly [number, number])[]];
-  return [0, ...first, ...[...rest, first].flatMap(([x, y]) => [1, x, y])];
 };
 
 const solidFill = (color: Rgba): FillStyle => ({ type: 'solid', color });
@@ -88,62 +81,113 @@ export function moreStripes(s: Shape, period: number, k: number): Shape {
   return boxed({ ...s, paths });
 }
 
-/** Reimu behind Marisa beside the spotlight (58.4 s, shape 416): the shape is her left half only, cut down the middle of
- *  her face just past the stage edge. Her right half is the left one mirrored about `axis`. The edits take away the
- *  lines along the cut. `gaps` close the seam at her collar, face and chin (after the path `after` and its mirror), and
- *  her face gets the closed eyes and the mouth of Marisa in the same shot (shape 417). */
+/** A path from drawing commands in px: `M x y`, `L x y`, `Q cx cy x y`, `Z` (back to the start of the contour). */
+export function draw(d: string): PathData {
+  const out: PathData = [];
+  let start: readonly [number, number] = [0, 0];
+  for (const [, op, args] of d.matchAll(/([MLQZ])([^MLQZ]*)/g)) {
+    const n = args!.trim().split(/[\s,]+/).filter(Boolean).map((v) => Math.round(Number(v) * 20));
+    if (n.some(Number.isNaN) || n.length !== { M: 2, L: 2, Q: 4, Z: 0 }[op as 'M']) throw new Error(`${WHO}: bad drawing command ${op}${args}`);
+    if (op === 'M') start = [n[0]!, n[1]!];
+    out.push(...(op === 'Z' ? [1, ...start] : [op === 'M' ? 0 : op === 'L' ? 1 : 2, ...n]));
+  }
+  return out;
+}
+
+/** Reimu behind Marisa beside the spotlight (58.4 s, shape 416): the shape is the left part of her only, cut just past
+ *  the stage edge. The rest is drawn here for her pose: she laughs with Marisa, her head turned a little to the left.
+ *  So the middle of her face is left of the middle of her head, her left eye (at the right) is the larger one, and
+ *  the hair at the right is wide. The light comes from the left, as on Marisa. The edits take away the lines along
+ *  the cut. `under` draws under the hair of the movie (after path `after`), `over` on top of all. Px of the shape. */
 const REIMU = {
   char: 416,
-  axis: 200,
   edits: [
-    { path: 14, from: [1, 196, -711, 2, 290, -1462, 224, -2220], to: [1, 200, -711] },
+    // the fringe: its line stops at the middle of the forehead, where the new fringe goes on
+    { path: 14, from: [1, 196, -711, 2, 290, -1462, 224, -2220], to: [1, 196, -711] },
     {
       path: 15,
       from: [0, 196, -711, 2, 269, 159, 179, 1026, 1, 121, 1594, 1, 100, 1589, 1, 103, 1728, 1, 111, 1821, 1, 140, 1840, 1, 20, 2900, 1, -19, 2876, 1, -20, 2880],
       to: [],
     },
     { path: 15, from: [0, 100, 1520, 1, 100, 1589], to: [] },
-    { path: 15, from: [1, 111, 1821, 1, 120, 1860], to: [1, 111, 1821, 1, 200, 1862] },
+    { path: 15, from: [1, 111, 1821, 1, 120, 1860], to: [1, 111, 1821] },
     { path: 15, from: [0, -20, 2852, 1, -19, 2876, 1, -20, 2875], to: [] },
-    // the line of the chin goes on to the axis
-    { path: 16, from: [0, 100, 1589, 2, -32, 1556], to: [0, 200, 1601, 2, 150, 1601, 100, 1589, 2, -32, 1556] },
   ],
-  gaps: [
-    { after: 8, style: 6, points: [[100, -2215], [300, -2215], [300, -900], [200, -700], [100, -900]] },
-    { after: 10, style: 8, points: [[90, 1800], [310, 1800], [420, 2900], [-20, 2900]] },
-    { after: 13, style: 11, points: [[150, -600], [250, -600], [330, 1000], [300, 1589], [289, 1821], [200, 1862], [111, 1821], [100, 1589], [70, 1000]] },
-  ] as readonly { after: number; style: number; points: readonly (readonly [number, number])[] }[],
-  face: {
-    from: 417,
-    /** The eye at the left of Marisa (contour 2 of path 41), its middle and where it goes: `dx` to each side of the
-     *  axis, at `y`. */
-    eye: { path: 41, contour: 2, middle: [-153, 807], dx: 300, y: 640, s: 0.85 },
-    /** The mouth: the lips and the inside (path 40, then 39). */
-    mouth: { paths: [40, 39], middle: [282, 1770], y: 1130, s: 0.62 },
-  },
+  after: 6,
 } as const;
 
+type Ink = 'rim' | 'red' | 'dark' | 'white' | 'grey' | 'hair' | 'shine' | 'skin' | 'eye' | 'lip' | 'tongue';
+const REIMU_FILLS: Readonly<Record<Ink, Rgba>> = {
+  rim: [255, 255, 255, 255], red: [249, 70, 70, 255], dark: [179, 47, 47, 255], white: [255, 255, 255, 255], grey: [216, 226, 231, 255],
+  hair: [17, 17, 17, 255], shine: [51, 51, 51, 255], skin: [216, 182, 137, 255], eye: [51, 51, 51, 255], lip: [131, 97, 82, 255], tongue: [255, 128, 128, 255],
+};
+type Pen = 'rim' | 'red' | 'hair' | 'skin';
+const REIMU_PENS: Readonly<Record<Pen, LineStyle>> = {
+  rim: pen(200, [255, 255, 255, 255]), red: pen(40, [136, 47, 47, 255]), hair: pen(40, [34, 34, 34, 255]), skin: pen(40, [192, 164, 126, 255]),
+};
+type Stroke = readonly ['fill', Ink, string] | readonly ['line', Pen, string];
+
+const BOW = 'M 14 -106 Q 36 -122 66 -129 Q 92 -135 114 -129 Q 107 -121 108 -111 Q 116 -90 110 -68 Q 104 -46 86 -20 Q 76 -40 58 -56 Q 34 -80 14 -106 Z';
+const KNOT = 'M -1 -111 L 0.5 -118 Q 9 -119.5 18 -117 L 20 -109 Z';
+const BACK = 'M 9 -113 Q 46 -113 66 -88 Q 82 -66 85 -34 Q 84 14 91 48 Q 96 78 92 112 Q 84 100 76 80 L 70 128 L 40 128 L 44 40 L 9 -30 Z';
+const LOCK = 'M 57 80 Q 50 104 53 124 Q 57 146 72 150 Q 84 138 83 112 Q 82 94 77 77 Z';
+const REIMU_UNDER: readonly Stroke[] = [
+  ['line', 'rim', BOW], ['line', 'rim', KNOT], ['line', 'rim', BACK], ['line', 'rim', LOCK], ['line', 'rim', 'M 4 146 L 60 148'],
+  ['fill', 'red', BOW],
+  // the shadow of her head on the loop (the light is at the left), a fold, the white band
+  ['fill', 'dark', 'M 14 -106 Q 52 -116 74 -92 Q 92 -70 86 -20 Q 76 -40 58 -56 Z'],
+  ['fill', 'dark', 'M 109 -106 Q 90 -100 64 -108 Q 90 -112 108 -116 Z'],
+  ['fill', 'white', 'M 95 -132.4 L 103 -131.3 Q 97 -116 101 -100 Q 104 -80 97 -62 Q 91 -46 82 -28 L 78 -36 Q 88 -52 92 -70 Q 96 -88 92 -104 Q 90 -120 95 -132.4 Z'],
+  ['line', 'red', BOW],
+  ['fill', 'dark', KNOT], ['line', 'red', KNOT],
+  ['fill', 'hair', BACK],
+];
+const REIMU_OVER: readonly Stroke[] = [
+  // the back of her hair, its light and strands
+  ['fill', 'hair', 'M 9 -113 Q 46 -113 66 -88 Q 82 -66 85 -34 L 84 20 L 50 30 L 8 -30 Z'],
+  ['fill', 'shine', 'M 66 -86 Q 78 -64 80 -34 Q 82 4 85 26 Q 76 0 74 -30 Q 72.6 -60 66 -86 Z'],
+  ['fill', 'shine', 'M 80 42 Q 83 58 82 78 Q 76 60 80 42 Z'],
+  ['line', 'hair', 'M 9 -113 Q 46 -113 66 -88 Q 82 -66 85 -34 Q 84 14 91 48 Q 96 78 92 112 Q 84 100 77 80'],
+  // the dress, the neck and the face
+  ['fill', 'dark', 'M 2 92 L 9 93 L 50 70 L 66 92 L 64 150 L -0.5 150 L -0.5 140 Z'],
+  ['fill', 'skin', 'M 9 -40 L 52 -10 L 51 40 Q 49 60 48 72 L 9 93 L 5.5 91 L 1 86 L 1 40 Z'],
+  ['line', 'red', 'M 0 87.1 L 9 93 L 50 71'],
+  ['line', 'skin', 'M -1.5 77.3 Q 2 78.6 5 79.4 Q 14 81.5 24 78 Q 42 71 49 50'],
+  // her closed eyes and her laugh
+  ['fill', 'eye', 'M -14 43 Q -11 32 -3 32 Q 4 32 7 42 Q 2 37 -3 37 Q -9 37 -14 43 Z'],
+  ['fill', 'eye', 'M 17 42 Q 21 29.5 31 29.5 Q 41 30 45 43 Q 38 35.5 31 35 Q 24 35 17 42 Z'],
+  ['fill', 'lip', 'M -7 52 Q 6 56 23 50.5 Q 22 70 9 71.5 Q -4 71 -7 52 Z'],
+  ['fill', 'tongue', 'M -3.5 55.5 Q 7 58.5 19.5 54.5 Q 17.5 67.5 8.5 68.5 Q -1 68 -3.5 55.5 Z'],
+  // the fringe
+  ['fill', 'hair', 'M 0 -60 L 3 -36 L 9.8 -35.5 Q 14 -10 22 9 Q 24 -6 25 -16 Q 29 6 38 22 Q 40 6 40 -8 Q 44 14 53 34 L 60 20 L 60 -60 Z'],
+  ['line', 'hair', 'M 9.8 -35.5 Q 14 -10 22 9 Q 24 -6 25 -16 Q 29 6 38 22 Q 40 6 40 -8 Q 44 14 53 34'],
+  // the lock at the side with its red tube
+  ['fill', 'hair', LOCK],
+  ['fill', 'shine', 'M 62 82 Q 56 104 60 124 Q 62 138 70 146 Q 57 142 53 124 Q 50 104 57 80 Z'],
+  ['line', 'hair', LOCK],
+  ['fill', 'dark', 'M 52 12 L 73 8 L 79 77 L 57 82 Z'],
+  ['fill', 'red', 'M 52 12 L 61 10 L 67 80 L 57 82 Z'],
+  ['fill', 'white', 'M 52.6 21 L 61.7 19 L 62.5 27 L 53.3 29 Z M 55.5 63 L 65.3 61 L 66 68.5 L 56.2 70.5 Z'],
+  ['fill', 'grey', 'M 61.7 19 L 73.7 16.5 L 74.4 24.5 L 62.5 27 Z M 65.3 61 L 77.5 58.5 L 78.2 66 L 66 68.5 Z'],
+  ['line', 'red', 'M 52 12 L 57 82 L 79 77 L 73 8'],
+  ['fill', 'hair', 'M 40 -66 Q 47 -20 52 12 Q 55 28 63 38 Q 63 20 66 8 Q 70 18 77 24 Q 78 -10 74 -40 L 60 -80 Z'],
+  ['fill', 'shine', 'M 50 -56 Q 48 -20 54 8 Q 57 24 61 31 Q 61 14 58 -4 Q 53 -28 50 -56 Z'],
+  ['line', 'hair', 'M 46 -58 Q 45 -20 52 12 Q 55 28 63 38 Q 63 20 66 8 Q 70 18 77 24 Q 78 4 76 -18'],
+];
+
 export function wholeReimu(doc: SwfDoc): Shape {
-  const s = redraw(shapeOf(doc, REIMU.char, WHO), REIMU), marisa = shapeOf(doc, REIMU.face.from, WHO);
-  const { axis, gaps, face: { eye, mouth } } = REIMU;
-  const flip: Move = (x, y) => [2 * axis - x, y];
-  const paths = s.paths.flatMap((p, n): DrawPath[] => [
-    p, { ...p, path: mapPath(p.path, flip) },
-    ...gaps.filter((g) => g.after === n).map((g): DrawPath => ({ kind: 'fill', style: g.style, path: polygon(g.points) })),
-  ]);
-  const fills = [...s.fills];
-  const add = (index: number, path: PathData) => {
-    const p = marisa.paths[index]!;
-    fills.push(marisa.fills[p.style]!);
-    paths.push({ kind: 'fill', style: fills.length - 1, path });
-  };
-  const arc = subpaths(marisa.paths[eye.path]!.path)[eye.contour]!;
-  const left = mapPath(arc, whole((x, y) => [axis - eye.dx + (x - eye.middle[0]) * eye.s, eye.y + (y - eye.middle[1]) * eye.s]));
-  add(eye.path, [...left, ...mapPath(left, flip)]);
-  for (const k of mouth.paths) {
-    add(k, mapPath(marisa.paths[k]!.path, whole((x, y) => [axis + (x - mouth.middle[0]) * mouth.s, mouth.y + (y - mouth.middle[1]) * mouth.s])));
-  }
-  return boxed({ ...s, fills, paths });
+  const s = redraw(shapeOf(doc, REIMU.char, WHO), REIMU);
+  const fills = Object.keys(REIMU_FILLS), pens = Object.keys(REIMU_PENS);
+  const paths = (strokes: readonly Stroke[]) => strokes.map(([kind, style, d]): DrawPath => (kind === 'fill'
+    ? { kind, style: s.fills.length + fills.indexOf(style), path: draw(d) }
+    : { kind, style: s.lines.length + pens.indexOf(style), path: draw(d) }));
+  const under = paths(REIMU_UNDER), rims = under.filter((_p, i) => REIMU_UNDER[i]![1] === 'rim'), bow = under.filter((p) => !rims.includes(p));
+  return padded({
+    ...s,
+    fills: [...s.fills, ...Object.values(REIMU_FILLS).map(solidFill)],
+    lines: [...s.lines, ...Object.values(REIMU_PENS)],
+    paths: [...rims, ...s.paths.slice(0, REIMU.after + 1), ...bow, ...s.paths.slice(REIMU.after + 1), ...paths(REIMU_OVER)],
+  }, 100);
 }
 
 /** The ribbon of Cirno in her close up at 80 s (shape 550): the bar hid the top of her head, and the shape has no

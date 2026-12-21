@@ -1,6 +1,6 @@
 // The shape helpers of the 16:9 mod of chirumiru (mods/chirumiru/art.ts), on small shapes.
 import { expect, test } from 'bun:test';
-import { moreStripes, redraw, zoomed } from '../mods/chirumiru/art';
+import { draw, moreStripes, redraw, zoomed } from '../mods/chirumiru/art';
 import { pathBox, rect, solid } from '../mods/kit';
 import type { Shape } from '../src/format/doc';
 
@@ -32,4 +32,9 @@ test('zoomed grows about a point, takes the top of path 0 up and keeps the conto
   expect(pathBox(z.paths[0]!.path)).toEqual({ xmin: -200, xmax: 200, ymin: -900, ymax: 200 });
   expect(pathBox(z.paths[1]!.path)).toEqual({ xmin: -10, xmax: 10, ymin: -10, ymax: 10 });
   expect(pathBox(z.paths[2]!.path)).toEqual({ xmin: 100, xmax: 104, ymin: 0, ymax: 4 });
+});
+
+test('draw reads drawing commands in px and closes a contour at its start', () => {
+  expect(draw('M 1 2 L 3 -4.5 Q 5 6 7 8 Z')).toEqual([0, 20, 40, 1, 60, -90, 2, 100, 120, 140, 160, 1, 20, 40]);
+  expect(() => draw('M 1')).toThrow();
 });
