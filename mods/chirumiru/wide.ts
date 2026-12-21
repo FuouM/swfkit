@@ -13,12 +13,13 @@
 // - Title shots (the logo, the credits, the title, the words of "Vitamin C") stay centred in the picture.
 // - `SHOTS` holds the fixes of single shots (copies of pattern rows, a stretch that a box test cannot find).
 // - The end card uses the whole 4:3 stage: there the picture is the stage height, widened to 16:9.
-import type { DrawPath, Filter, LineStyle, Matrix, Rect, Rgba, Shape } from '../../src/format/doc';
+import type { DrawPath, Filter, LineStyle, Matrix, PathData, Rect, Rgba, Shape } from '../../src/format/doc';
 import { IDENTITY } from '../../src/format/reader';
-import { box, homMul, invert, mul, union } from '../../src/geom';
+import { box, homMul, invert, mul } from '../../src/geom';
 import { defineMod, object, type Box } from '../../src/mod';
 import type { Instance } from '../../src/play';
 import { glow, mapPath, mapShape, pathBox, rect, shapeOf, solid, subpaths, subset, widen } from '../kit';
+import { moreStripes, redraw, ribbon, wholeReimu, zoomed, type Redraw } from './art';
 
 /** The shown box of most ticks (twips): 683 x 384 px, the stage centred across, the bottom of the band at the bottom. */
 const PICTURE: Box = { x: -1707, y: -960, width: 13654, height: 7680 };
@@ -51,15 +52,31 @@ const PLAIN = 4;
 const WALLS = new Set([11]);
 /** Grounds with art on them (stars, clouds) that cover the band: they grow evenly (by the larger stretch of the two
  *  axes), so the art keeps its form. */
-const GROUNDS = new Set([234, 293, 325, 430, 489, 680, 730]);
+const GROUNDS = new Set([234, 293, 430, 489, 730]);
 /** Art that may stretch like a plain box: a curtain (its folds hang down, a wider or longer fold looks the same), the
  *  blast of ice that fills the picture at 120 s. */
 const STRETCH = new Set([465, 801, 802]);
 /** Plain shapes that never grow: the screen of the television (it spans the band, but the bezel round it shows). */
 const KEEP = new Set([472]);
-/** Bursts of rays from a centre and bands of upright stripes: on each axis they grow about their centre to cover the
- *  picture on the sides where they pass the edges of the band (rays stay rays, stripes stay stripes). */
-const BURSTS = new Set([107, 108, 109, 110, 247, 248, 249, 250, 470]);
+/** Bursts of rays from a centre and the room with the sliding doors: on each axis they grow about their centre to cover
+ *  the picture on the sides where they pass the edges of the band (rays stay rays). */
+const BURSTS = new Set([107, 108, 109, 110, 470]);
+/** The upright stripes (47.0, 56.4 and 83.7 s): four shapes that take turns. Two of them stop 21 px from the stage
+ *  edges, and some stripes start inside the band. The stripes keep their place and width, go on at the sides at the
+ *  period of the stage (`period`, twips), and are `k` times as long. */
+const STRIPES = { chars: [247, 248, 249, 250], period: 10240, k: 2 };
+/** The violet glow across the picture behind the eyes of Yuka (117.7 s): a box of the size of the band (a morph and a
+ *  shape) with a gradient, black at its top and bottom. Its edges go out to `to` (twips) and the gradient stays (its
+ *  black goes on), so the glow stays at the height of her eyes. */
+const GLOW = { morph: 772, shape: 784, to: { xmin: -2000, xmax: 12240, ymin: -1300 } };
+/** The scenery that figures stand in front of: the lake (51.8 and 57.3 s) and the night with the moon (85.4 s). It is
+ *  `k` times larger about `at` (twips of the shape: the shore, the hills), so the horizon keeps its height behind the
+ *  figures, and the sky goes up to `top`. The moon (its glow is path 1, its disc a wide contour of path 2) stays as it
+ *  is: it shines behind the head of Kaguya. */
+const SCENERY: readonly { char: number; k: number; at: [number, number]; top: number; keep?: (path: number, width: number) => boolean }[] = [
+  { char: 325, k: 1.4, at: [0, 140], top: -9000 },
+  { char: 680, k: 1.4, at: [0, 1000], top: -9000, keep: (path, width) => path === 1 || (path === 2 && width > 400) },
+];
 /** Sprites of things that sweep across the stage from edge to edge (the streaks of the credits): they grow across by
  *  the factor about their registration point, so they come in and go out past the sides of the picture. */
 const SWEEPS = new Map([[126, 1.35]]);
@@ -96,6 +113,12 @@ const CENTRED: readonly { from: number; to: number; depths: readonly [number, nu
   { from: 3613, to: 3635, depths: [127, 149] },
 ];
 const BOXES = new Set([1, 427]);
+/** Words in the middle of the band, over a ground that covers the picture: only the words move up by `CENTRE` ("FIGHT!!"
+ *  over the roses, "THE END" on the curtain). */
+const WORDS: readonly { from: number; to: number; path: number[] }[] = [
+  { from: 1522, to: 1532, path: [188] },
+  { from: 1973, to: 2012, path: [130, 2] },
+];
 const CENTRE = BAND_TOP + BAND_HEIGHT / 2 - (PICTURE.y + PICTURE.height / 2);
 /** The night behind the fan of Yuyuko (shape 234, at depth 3 of sprite 185): it comes up from below and zooms out
  *  (44.2..45.4 s), and its top stops at y 41 px, inside the picture. For the whole shot it grows evenly about the
@@ -113,7 +136,8 @@ const THIN: Filter[] = [glow([0, 0, 0, 255], 2, 8)];
 const MAX_ONE = 1.6;
 
 /** The fixes of one shot, ticks `from`..`to`. `copies`: a copy of the root object at depth `depth`, moved by `dx` (twips
- *  of the object: its matrix scales them) and `dy` (twips of the root), just above it. `scale`: the object at `path`
+ *  of the object: its matrix scales them) and `dy` (twips of the root), just above it (with `char`: only an object of
+ *  that character). `scale`: the object at `path`
  *  grows by `s` about its registration point, or about point `at` (twips of the object). `lyricTop`: the lyric line goes to the top of the picture (text at the
  *  bottom of the picture). `fill`: a box of one colour over the whole picture at root depth `depth` (a ground under
  *  art whose own ground ends). `part`: shape `char` keeps only the contours that `keep` accepts (box in the twips of
@@ -121,14 +145,15 @@ const MAX_ONE = 1.6;
  *  the points on some lines moved (`moveEdges`). `push`: the objects of `chars` move across by `dx(tick)` twips.
  *  `tiles`: the sprite at `path` is a lattice of copies of one sprite (`TILE_ROW`, `TILE_COL`): more copies fill its
  *  rows and columns, so that the lattice covers the picture. */
+interface Scale { path: number[]; s: number; at?: [number, number] }
 interface Shot {
   from: number;
   to: number;
   edges?: { char: number; x: Move[]; y: Move[]; paths?: ReadonlySet<number> };
   push?: { chars: ReadonlySet<number>; dx: (tick: number) => number };
   part?: { char: number; keep: (box: Rect) => boolean };
-  copies?: { depth: number; dx: number; dy: number }[];
-  scale?: { path: number[]; s: number; at?: [number, number] };
+  copies?: { depth: number; dx: number; dy: number; char?: number }[];
+  scale?: Scale | readonly Scale[];
   lyricTop?: true;
   fill?: { depth: number; color: Rgba };
   tiles?: { path: number[] };
@@ -228,24 +253,47 @@ const DAIYOUSEI: Redraw = {
  *  inner half, so the outer half is the outline. `width` is twice the distance of the movie's outline from the fills. */
 const MYSTIA = { char: 225, wing: [1, 2, 3, 4], width: 220 };
 
+/** Cirno looks up (92.1 s, shape 745): her lowest wing stops in a flat cut 50 px above the bottom of the picture. Its
+ *  light fill (path 0), its shade (path 1) and its lines (path 2) go on in their directions, out of the picture. */
+const WING: Redraw = {
+  char: 745,
+  edits: [
+    { path: 0, from: [1, -2184, 1901, 1, -3086, 1901], to: [1, -2953, 3100, 1, -3746, 3100] },
+    { path: 1, from: [1, -1773, 1901, 1, -2184, 1901], to: [1, -2262, 3100, 1, -2953, 3100] },
+    { path: 2, from: [0, -1773, 1901], to: [0, -2262, 3100] },
+    { path: 2, from: [1, -3086, 1901], to: [1, -3746, 3100] },
+  ],
+};
+
 /** Cirno with her arms up (93 s, shape 750): her arms end just above the top of the band, where the bar hid them, and
  *  have no hands. Each arm gets the raised fist of her shape 16 (2 s): its light fill (path 58), its shade fill (path
  *  59) and its lines (path 60), in the skin styles of shape 750 (`light`, `shade`, `line`). A hand is mirrored when
  *  `flip`, scaled by `s`, turned by `turn` (radians), and the base of the fist (`base`, twips of shape 16) goes to
  *  `at` (twips of shape 750). The fists draw after path `after` (the lines of the arm at the left). */
-const FISTS = {
-  char: 750, from: 16, paths: [58, 59, 60], light: 24, shade: 26, line: 12, base: [1000, -1600], after: 40,
-  hands: [
-    { at: [-3250, -2850], turn: -0.36, s: 0.9, flip: true },
-    { at: [3250, -3150], turn: 0.42, s: 0.9, flip: false },
-  ],
-};
+const FIST = { from: 16, paths: [58, 59, 60], base: [1000, -1600] } as const;
+interface Hand { at: [number, number]; turn: number; s: number; flip: boolean }
+/** Cirno waves (91.7 and 91.9 s, shapes 740 and 742): the wrist of her raised arm ends in a cut just above the band. */
+const WAVE = { light: 2, shade: 5, line: 8, after: 7, hands: [{ at: [1430, -3080], turn: 0.1, s: 0.86, flip: false }] };
+const FISTS: readonly { char: number; light: number; shade: number; line: number; after: number; hands: readonly Hand[] }[] = [
+  {
+    char: 750, light: 24, shade: 26, line: 12, after: 40,
+    hands: [
+      { at: [-3250, -2850], turn: -0.36, s: 0.9, flip: true },
+      { at: [3250, -3150], turn: 0.42, s: 0.9, flip: false },
+    ],
+  },
+  { char: 740, ...WAVE, hands: WAVE.hands as Hand[] },
+  { char: 742, ...WAVE, hands: WAVE.hands as Hand[] },
+];
 
 /** The step (twips) between the copies of the wall of words at 76 s: its width and a space. */
 const WALL_STEP = 10400;
 
 /** The turning sunburst behind the Conagusuri logo: a disc that does not reach the corners of the picture. */
 const SUNBURST = { path: [3, 1], s: 1.32 };
+
+/** The legs of Sakuya at 47.8 s. */
+const SAKUYA: Scale = { path: [147], s: 1.3, at: [-200, 3210] };
 
 const SHOTS: readonly Shot[] = [
   // the logo of Conagusuri on its sunburst; the rows of 9s fade in over it
@@ -254,16 +302,13 @@ const SHOTS: readonly Shot[] = [
   { from: 215, to: 493, copies: RING_COPIES },
   // the old picture with the told tale: the box of the tale stays at the right edge of the picture
   { from: 1934, to: 1983, push: { chars: new Set([459, 463]), dx: () => 1700 } },
-  // Marisa and Reimu beside the spotlight (58.4 s): Reimu (416) is cut down the middle at x 544 px, just past the stage
-  // edge. Both move right by 67 px, so that the cut is out of the picture and Reimu stays behind Marisa's hat (417)
-  { from: 1752, to: 1772, push: { chars: new Set([416, 417]), dx: () => 1340 } },
   // the camera pans left: Patchouli leaves at the right side, but the stage edge only hides her; she goes on out of
   // the picture
   { from: 1662, to: 1664, push: { chars: new Set([373, 375]), dx: (t) => (t - 1661) * 600 } },
   // the frame of the game screen: four dark panels and a light cross; its outer edges go to the edges of the picture
   // (the box in the twips of the shape, which sits at the centre of the stage), the play field and the score stay.
   // The shot is centred (`CENTRED`): the frame moves up, so its bottom edge goes down by more than that
-  { from: 1533, to: 1553, edges: { char: 306, x: [[-5120, -6827], [5120, 6827]], y: [[-2880, -4800], [2880, 4100]], paths: new Set([3, 4]) } },
+  { from: 1533, to: 1553, edges: { char: 306, x: [[-5120, -7000], [5120, 7000]], y: [[-2880, -4900], [2880, 4100]], paths: new Set([3, 4]) } },
   // the room with the sliding doors: the doors grow up to the top of the picture (the shape sits 192 px down), the
   // floor grows to the sides of the wall, and the room grows a little across
   { from: 2013, to: 2032, edges: { char: 470, x: [[-5118, -6005], [5351, 6229]], y: [[-3006, -4800]] } },
@@ -276,8 +321,12 @@ const SHOTS: readonly Shot[] = [
   { from: 2475, to: 2510, fill: { depth: 124.5, color: [173, 124, 61, 255] } },
   // the doctor flies out to the right and stays just outside the stage; the frame at the left of her shape stays
   { from: 2133, to: 2158, part: { char: 494, keep: (b) => b.xmax < 1000 } },
-  // the page of the game screen with its numbered list at the bottom of the picture: the white page grows to the sides
-  { from: 2159, to: 2251, lyricTop: true, edges: { char: 501, x: [[-5120, -8000], [5120, 8000]], y: [], paths: new Set([0]) } },
+  // the page of the game screen with its numbered list at the bottom of the picture: the white page grows to the sides.
+  // At its end the wall of words behind Utsuho wipes in over it, with its copies
+  {
+    from: 2159, to: 2251, lyricTop: true, copies: [-WALL_STEP, WALL_STEP].map((dx) => ({ depth: 135, char: 523, dx, dy: 0 })),
+    edges: { char: 501, x: [[-5120, -8000], [5120, 8000]], y: [], paths: new Set([0]) },
+  },
   // lines of dialogue at the bottom of the picture, on a dark box that stops 7 px from the stage edges: the box goes
   // to the edges of the picture
   { from: 2557, to: 2645, lyricTop: true, edges: { char: 459, x: [[-5000, -7000], [5000, 7000]], y: [] } },
@@ -295,14 +344,17 @@ const SHOTS: readonly Shot[] = [
   // zoomed and moved down as it panned, with a jump at 1832. It grows once for the whole shot, about a point near its
   // right edge, so that it covers the picture at the first and the last tick, and it pans as in the movie
   { from: 1824, to: 1851, scale: { path: [173], s: 1.18, at: [5200, 0] } },
-  // the picture of Marisa, Cirno and Rinnosuke pans down: it grows evenly about its centre to cover the picture
-  { from: 2936, to: 2972, scale: { path: [125], s: 1.33 } },
+  // the picture of Marisa, Cirno and Rinnosuke pans down: it grows evenly to cover the picture, about a point under its
+  // centre, so that the flat top of Marisa's hat stays above the picture at the end of the pan
+  { from: 2936, to: 2972, scale: { path: [125], s: 1.35, at: [0, 1300] } },
   // the rays of light behind Cirno with her arms up (93 s): a mask of rays (morph 752, root depth 132) over a white
   // glow ends at the stage edges; it grows about the centre of the glow, where the rays meet
   { from: 2788, to: 2799, scale: { path: [132], s: 1.35, at: [4881, 5379] } },
   // the legs of Sakuya (sprite 264): her shape stops just above the band, and its top edge has bits of her ribbon.
   // She grows about her feet until her top passes the top of the picture
-  { from: 1434, to: 1455, scale: { path: [147], s: 1.3, at: [-200, 3210] } },
+  // At the first tick the rays are still 406 px right: they grow so far that they reach the left edge of the picture
+  { from: 1434, to: 1434, scale: [SAKUYA, { path: [125], s: 1.95 }] },
+  { from: 1435, to: 1455, scale: SAKUYA },
   // the small Cirnos behind the dancing ones: the lattice covers the picture
   { from: 815, to: 1337, tiles: { path: [125, 1] } },
   { from: 2973, to: 3497, tiles: { path: [126, 1] } },
@@ -364,22 +416,6 @@ function longArrows(s: Shape, index: number, k: number): Shape {
     }
   }
   return mapShape(s, (x, y) => to.get(`${x},${y}`) ?? [x, y], (p) => p === index);
-}
-
-/** Changes of the path data of a shape: in path `path`, the run of numbers `from` becomes `to`. */
-interface Redraw { char: number; edits: readonly { path: number; from: readonly number[]; to: readonly number[] }[] }
-
-/** Shape `s` with the edits of `r`. Throws when a `from` is not in its path. */
-function redraw(s: Shape, r: Redraw): Shape {
-  const paths = [...s.paths];
-  for (const { path: k, from, to } of r.edits) {
-    const p = paths[k]!.path;
-    const at = p.findIndex((_v, i) => from.every((v, j) => p[i + j] === v));
-    if (at < 0) throw new Error(`chirumiru wide: path ${k} of shape ${r.char} is not as the mod expects it`);
-    paths[k] = { ...paths[k]!, path: [...p.slice(0, at), ...to, ...p.slice(at + from.length)] };
-  }
-  const bounds = paths.reduce((b, p) => (p.path.length ? union(b, pathBox(p.path)) ?? b : b), s.bounds);
-  return { ...s, bounds, paths };
 }
 
 /** A move of the points on one line of a shape (`[from, to]`, twips of the shape). */
@@ -534,8 +570,8 @@ export default defineMod({
         alias.set(id, char);
       }
     }
-    // the boxes of the shots with `fill`: the clip box of the picture
-    const whole: Rect = { xmin: CLIP.x, xmax: CLIP.x + CLIP.width, ymin: CLIP.y, ymax: CLIP.y + CLIP.height };
+    // the boxes of the shots with `fill`: a little larger than the clip box of the picture, so their edges do not show
+    const whole: Rect = { xmin: CLIP.x - OVER, xmax: CLIP.x + CLIP.width + OVER, ymin: CLIP.y - OVER, ymax: CLIP.y + CLIP.height + OVER };
     const fills = new Map(SHOTS.flatMap((s) => (s.fill ? [[s, object({ char: define(solid([rect(whole)], s.fill.color)).id, depth: s.fill.depth })]] : [])));
     /** The shapes that the mod draws longer or larger in all ticks. */
     const swaps = new Map([[ARROWS.char, define(longArrows(shapeOf(doc, ARROWS.char, 'chirumiru wide'), ARROWS.path, ARROWS.k)).id]]);
@@ -547,6 +583,34 @@ export default defineMod({
       const id = define(widen(shapeOf(doc, char, 'chirumiru wide'), 0, SUNRISE.k)).id;
       swaps.set(char, id);
       kept.add(id);
+    }
+    /** Puts shape `s` in place of the shape `char` of the movie in all ticks. `fixed`: the rules never grow it. */
+    const put = (char: number, s: Shape, fixed = true) => {
+      const id = define(s).id;
+      swaps.set(char, id);
+      if (fixed) kept.add(id);
+    };
+    for (const char of STRIPES.chars) put(char, moreStripes(shapeOf(doc, char, 'chirumiru wide'), STRIPES.period, STRIPES.k));
+    for (const { char, k, at, top, keep } of SCENERY) put(char, zoomed(shapeOf(doc, char, 'chirumiru wide'), k, at, top, keep));
+    {
+      const { morph, shape, to } = GLOW;
+      const out = (p: PathData) => mapPath(p, (x, y) => [x === 0 ? to.xmin : x === 10240 ? to.xmax : x, y === BAND_TOP ? to.ymin : y]);
+      const m = doc.characters[morph], s = shapeOf(doc, shape, 'chirumiru wide');
+      if (m?.kind !== 'morph') throw new Error(`chirumiru wide: character ${morph} is not a morph`);
+      put(shape, { ...s, bounds: { ...s.bounds, ...to }, paths: s.paths.map((p) => ({ ...p, path: out(p.path) })) });
+      const id = define({
+        ...m, startBounds: { ...m.startBounds, ...to }, endBounds: { ...m.endBounds, ...to },
+        paths: m.paths.map((p) => ({ ...p, path: out(p.path), end: out(p.end) })),
+      }).id;
+      swaps.set(morph, id);
+      kept.add(id);
+    }
+    put(WING.char, redraw(shapeOf(doc, WING.char, 'chirumiru wide'), WING));
+    put(416, wholeReimu(doc));
+    {
+      const { cirno, outline } = ribbon(doc);
+      put(550, cirno);
+      put(549, outline);
     }
     {
       const s = shapeOf(doc, SUNRISE.flare, 'chirumiru wide'), k = SUNRISE.flareK;
@@ -579,26 +643,26 @@ export default defineMod({
         bounds: { xmin: b.xmin - pad, xmax: b.xmax + pad, ymin: b.ymin - pad, ymax: b.ymax + pad },
       }).id);
     }
-    {
-      const s = shapeOf(doc, FISTS.char, 'chirumiru wide'), from = shapeOf(doc, FISTS.from, 'chirumiru wide');
-      const [bx, by] = FISTS.base;
-      const hands = FISTS.hands.flatMap((h) => {
+    for (const fist of FISTS) {
+      const s = shapeOf(doc, fist.char, 'chirumiru wide'), from = shapeOf(doc, FIST.from, 'chirumiru wide');
+      const [bx, by] = FIST.base;
+      const hands = fist.hands.flatMap((h) => {
         const c = Math.cos(h.turn) * h.s, n = Math.sin(h.turn) * h.s, [ax, ay] = h.at, m = h.flip ? -1 : 1;
         const move = (x: number, y: number): [number, number] => {
           const dx = (x - bx) * m, dy = y - by;
           return [Math.round(ax + c * dx - n * dy), Math.round(ay + n * dx + c * dy)];
         };
-        return FISTS.paths.map((i, k): DrawPath => {
+        return FIST.paths.map((i, k): DrawPath => {
           const p = from.paths[i]!;
-          return { ...p, style: [FISTS.light, FISTS.shade, FISTS.line][k]!, path: mapPath(p.path, move) };
+          return { ...p, style: [fist.light, fist.shade, fist.line][k]!, path: mapPath(p.path, move) };
         });
       });
       const bounds = hands.reduce((b, p) => {
         const r = pathBox(p.path);
         return { xmin: Math.min(b.xmin, r.xmin), xmax: Math.max(b.xmax, r.xmax), ymin: Math.min(b.ymin, r.ymin), ymax: Math.max(b.ymax, r.ymax) };
       }, s.bounds);
-      const paths = [...s.paths.slice(0, FISTS.after + 1), ...hands, ...s.paths.slice(FISTS.after + 1)];
-      swaps.set(FISTS.char, define({ ...s, bounds, paths }).id);
+      const paths = [...s.paths.slice(0, fist.after + 1), ...hands, ...s.paths.slice(fist.after + 1)];
+      swaps.set(fist.char, define({ ...s, bounds, paths }).id);
     }
     const [rx, ry] = RAYS.at;
     for (const char of RAYS.chars) {
@@ -646,9 +710,9 @@ export default defineMod({
         });
       }
       depths.length = 0;
-      shot?.copies?.forEach(({ depth, dx, dy }, i) => {
+      shot?.copies?.forEach(({ depth, dx, dy, char }, i) => {
         const c = f.at([depth]);
-        if (!c) return;
+        if (!c || (char !== undefined && c.char !== char)) return;
         const m = c.matrix;
         f.add({ ...c, depth: depth + 0.01 * (i + 1), matrix: { ...m, tx: m.tx + m.a * dx, ty: m.ty + m.b * dx + dy }, key: `${c.key}:copy${i}` });
       });
@@ -683,8 +747,7 @@ export default defineMod({
         const dx = shot.push.dx(tick);
         f.edit({ char: shot.push.chars }, (c) => { c.matrix = { ...c.matrix, tx: c.matrix.tx + dx }; });
       }
-      if (shot?.scale) {
-        const { path, s, at: [px, py] = [0, 0] } = shot.scale;
+      for (const { path, s, at: [px, py] = [0, 0] } of shot?.scale ? [shot.scale].flat() as Scale[] : []) {
         f.edit({ path }, (c) => {
           const m = c.matrix, k = 1 - s;
           c.matrix = { a: m.a * s, b: m.b * s, c: m.c * s, d: m.d * s, tx: m.tx + (m.a * px + m.c * py) * k, ty: m.ty + (m.b * px + m.d * py) * k };
@@ -713,6 +776,9 @@ export default defineMod({
           });
         }
         depths.length = 0;
+      }
+      for (const w of WORDS) {
+        if (tick >= w.from && tick <= w.to) f.edit({ path: w.path }, (c) => { c.matrix = { ...c.matrix, ty: c.matrix.ty - CENTRE }; });
       }
       if (rise) {
         const { parent, matrix: m, night } = rise, r = night.bounds, b = box(mul(parent, m), r);

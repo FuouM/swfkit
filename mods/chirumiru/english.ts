@@ -257,7 +257,7 @@ const PAPERS: Paper[] = [
     labels: [
       { en: 'Aya', at: [32, 90], size: 15, color: INK }, { en: 'Mystia', at: [176, 90], size: 15, color: INK },
       { en: 'Fool', at: [172, 222], size: 20, color: SEAL }, { en: 'Kaguya', at: [473, 150], size: 15, color: INK },
-      { en: 'Inaba', at: [22, 318], size: 14, color: INK },
+      { en: 'Inaba', at: [29, 318], size: 14, color: INK },
     ],
   },
   // the milk can: uses clean text-removed bitmap (22_clean.png) + stylized POP lettering matching the original packaging
