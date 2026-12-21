@@ -306,7 +306,7 @@ const SHOTS: readonly Shot[] = [
   { from: 1934, to: 1983, push: { chars: new Set([459, 463]), dx: () => 1700 } },
   // Cirno in the spotlight, Marisa and Reimu (58.4 s): with the whole of Reimu (art.ts) the group is wider at the right, so
   // the shot moves left and stays in the middle of the picture
-  { from: 1752, to: 1772, shift: { depths: [126, 154], dx: -1040 } },
+  { from: 1752, to: 1772, shift: { depths: [126, 154], dx: -1500 } },
   // the camera pans left: Patchouli leaves at the right side, but the stage edge only hides her; she goes on out of
   // the picture
   { from: 1662, to: 1664, push: { chars: new Set([373, 375]), dx: (t) => (t - 1661) * 600 } },
