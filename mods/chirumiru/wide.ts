@@ -143,6 +143,7 @@ const MAX_ONE = 1.6;
  *  art whose own ground ends). `part`: shape `char` keeps only the contours that `keep` accepts (box in the twips of
  *  the shape): a figure that left the stage, but stays in the strips at the sides, goes. `edges`: shape `char` with
  *  the points on some lines moved (`moveEdges`). `push`: the objects of `chars` move across by `dx(tick)` twips.
+ *  `shift`: the root objects at depths `depths` (from, to) move across by `dx` twips.
  *  `tiles`: the sprite at `path` is a lattice of copies of one sprite (`TILE_ROW`, `TILE_COL`): more copies fill its
  *  rows and columns, so that the lattice covers the picture. */
 interface Scale { path: number[]; s: number; at?: [number, number] }
@@ -151,6 +152,7 @@ interface Shot {
   to: number;
   edges?: { char: number; x: Move[]; y: Move[]; paths?: ReadonlySet<number> };
   push?: { chars: ReadonlySet<number>; dx: (tick: number) => number };
+  shift?: { depths: readonly [number, number]; dx: number };
   part?: { char: number; keep: (box: Rect) => boolean };
   copies?: { depth: number; dx: number; dy: number; char?: number }[];
   scale?: Scale | readonly Scale[];
@@ -302,6 +304,9 @@ const SHOTS: readonly Shot[] = [
   { from: 215, to: 493, copies: RING_COPIES },
   // the old picture with the told tale: the box of the tale stays at the right edge of the picture
   { from: 1934, to: 1983, push: { chars: new Set([459, 463]), dx: () => 1700 } },
+  // Cirno in the spotlight, Marisa and Reimu (58.4 s): with the whole of Reimu (art.ts) the group is wider at the right, so
+  // the shot moves left and stays in the middle of the picture
+  { from: 1752, to: 1772, shift: { depths: [126, 154], dx: -1040 } },
   // the camera pans left: Patchouli leaves at the right side, but the stage edge only hides her; she goes on out of
   // the picture
   { from: 1662, to: 1664, push: { chars: new Set([373, 375]), dx: (t) => (t - 1661) * 600 } },
@@ -743,6 +748,12 @@ export default defineMod({
       f.edit({ under: [], char: BANNERS }, (c) => {
         c.matrix = { ...c.matrix, tx: c.matrix.tx + (PICTURE.x + PICTURE.width - 10240), ty: PICTURE.y + (c.matrix.ty - BAND_TOP) * PICTURE.height / BAND_HEIGHT };
       });
+      if (shot?.shift) {
+        const { depths: [lo, hi], dx } = shot.shift;
+        for (const c of [...f.root.children.values()]) {
+          if (c.depth >= lo && c.depth <= hi) f.edit({ path: [c.depth] }, (o) => { o.matrix = { ...o.matrix, tx: o.matrix.tx + dx }; });
+        }
+      }
       if (shot?.push) {
         const dx = shot.push.dx(tick);
         f.edit({ char: shot.push.chars }, (c) => { c.matrix = { ...c.matrix, tx: c.matrix.tx + dx }; });
