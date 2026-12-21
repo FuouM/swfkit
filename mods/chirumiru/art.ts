@@ -97,10 +97,12 @@ export function draw(d: string): PathData {
 /** Reimu behind Marisa beside the spotlight (58.4 s, shape 416): the shape is the left part of her only, cut just past
  *  the stage edge. The rest is drawn here from what that part gives. The top of her head (x -1.5) and the low point of
  *  her jaw (x 18) give the middle line: her head leans a little to Marisa, so the loop of the bow and the red tube at
- *  the right sit higher than those at the left. The fringe (a high gap with a short lock in it), the collar and the
- *  sleeve follow the small Reimu of the movie (shape 331, 51.8 s), the eyes and the mouth have the size and the forms
- *  of Marisa's (417). The light comes from the left. The edits take away the lines along the cut. `REIMU_UNDER` draws
- *  under the hair of the movie (after path `after`), `REIMU_OVER` on top of all. Px of the shape. */
+ *  the right sit higher than those at the left. The fringe (a gap with a short lock in it), the collar and the sleeve
+ *  follow the small Reimu of the movie (shape 331, 51.8 s), the eyes and the mouth have the size and the forms of
+ *  Marisa's (417). Her neck is narrower than her jaw, with the shadow of the chin on it, and dark hair behind it; so
+ *  the neckline of the movie at the left (x -19 to 7) goes under the new collar. The light comes from the left. The
+ *  edits take away the lines along the cut. `REIMU_UNDER` draws under the hair of the movie (after path `after`),
+ *  `REIMU_OVER` on top of all. Px of the shape. */
 const REIMU = {
   char: 416,
   edits: [
@@ -118,10 +120,10 @@ const REIMU = {
   after: 6,
 } as const;
 
-type Ink = 'rim' | 'red' | 'dark' | 'white' | 'grey' | 'hair' | 'shine' | 'skin' | 'eye' | 'lip' | 'tongue';
+type Ink = 'rim' | 'red' | 'dark' | 'white' | 'grey' | 'hair' | 'shine' | 'skin' | 'shade' | 'eye' | 'lip' | 'tongue';
 const REIMU_FILLS: Readonly<Record<Ink, Rgba>> = {
   rim: [255, 255, 255, 255], red: [249, 70, 70, 255], dark: [179, 47, 47, 255], white: [255, 255, 255, 255], grey: [216, 226, 231, 255],
-  hair: [17, 17, 17, 255], shine: [51, 51, 51, 255], skin: [216, 182, 137, 255], eye: [51, 51, 51, 255], lip: [131, 97, 82, 255], tongue: [255, 128, 128, 255],
+  hair: [17, 17, 17, 255], shine: [51, 51, 51, 255], skin: [216, 182, 137, 255], shade: [192, 164, 126, 255], eye: [51, 51, 51, 255], lip: [131, 97, 82, 255], tongue: [255, 128, 128, 255],
 };
 type Pen = 'rim' | 'red' | 'hair' | 'skin' | 'grey';
 const REIMU_PENS: Readonly<Record<Pen, LineStyle>> = {
@@ -135,7 +137,7 @@ type Stroke = readonly ['fill', Ink, string] | readonly ['line', Pen, string];
 const BOW = 'M 7 -112 Q 40 -132 78 -145 Q 92 -149 106 -147 Q 98 -134 99 -122 Q 109 -104 104 -84 Q 99 -66 88 -48 Q 80 -62 62 -80 Q 38 -100 7 -112 Z';
 const CAP = 'M 8 -113.6 Q 50 -111 71 -80 Q 87 -54 87 -14 Q 88 10 94 32 Q 97 46 107 56 Q 96 58 88 50 Q 92 74 82 96 L 60 96 L 40 -20 Z';
 const LOCK = 'M 58 73 Q 49 100 51 122 Q 53 142 64 153 Q 66 146 69 142 Q 72 148 76 151 Q 86 126 82 100 Q 80 84 77 71 Z';
-const SLEEVE = 'M 78 74 Q 92 70 104 80 Q 122 94 128 124 Q 130 146 120 152 L 72 156 Z';
+const SLEEVE = 'M 74 100 Q 90 90 106 98 Q 126 110 134 156 L 72 158 Z';
 const REIMU_UNDER: readonly Stroke[] = [
   ['line', 'rim', BOW], ['line', 'rim', CAP], ['line', 'rim', LOCK], ['line', 'rim', SLEEVE], ['line', 'rim', 'M 4 146 L 60 150'],
   ['fill', 'red', BOW],
@@ -147,27 +149,38 @@ const REIMU_UNDER: readonly Stroke[] = [
   ['fill', 'hair', CAP],
 ];
 const REIMU_OVER: readonly Stroke[] = [
-  // the sleeve and the dress with its collar
+  // the sleeve
   ['fill', 'grey', SLEEVE],
-  ['fill', 'white', 'M 78 74 Q 92 70 104 80 Q 112 87 118 98 Q 98 92 84 108 Z'],
+  ['fill', 'white', 'M 74 100 Q 90 90 106 98 Q 114 103 120 114 Q 98 108 84 128 Z'],
   ['line', 'grey', SLEEVE],
-  ['fill', 'dark', 'M 2 92 L 9 93 L 50 74 L 78 78 L 80 154 L -0.5 154 L -0.5 140 Z'],
-  ['fill', 'red', 'M 18.5 99.5 L 57 73.5 L 57 80 L 38 118 Z'],
-  ['line', 'red', 'M 57 80 L 38 118 L 18.5 99.5 L 3 119 L -9 101'],
   // the hair at the right behind the face
   ['fill', 'hair', 'M 8 -113.6 Q 50 -111 71 -80 Q 87 -54 87 -14 L 88 20 L 82 96 L 60 80 L 6 -50 Z'],
-  // the neck and the face
-  ['fill', 'skin', 'M 16 -58 L 34 -58 L 60 -20 L 60 72 L 18.5 99.5 L 5.5 91 L 1 86 L 1 40 L 9 -34 Z'],
-  ['line', 'red', 'M 0 87.1 L 18.5 99.5 L 57 73.5'],
-  ['line', 'skin', 'M -1.5 77.3 Q 8 80.6 18 80.6 Q 34 80 47 70 Q 57 61 58 46'],
+  // the hair behind her neck, from the jaw to the shoulders
+  ['fill', 'hair', 'M -20 64.6 Q -13.6 70.9 -7.8 74.1 L 5 79 L 52 60 L 62 74 L 62 110 L -8 110 L -20 79 Z'],
+  // the neck, with the shadow of the chin on it
+  ['fill', 'skin', 'M 3 72 Q 4 84 -1 94 L 18 114 L 39 93 Q 34 83 35 72 Z'],
+  ['fill', 'shade', 'M 3 72 Q 3.6 80 2 87 Q 14 97 26 94 Q 33 92 36 86 Q 34.6 79 35 72 Z'],
+  ['line', 'skin', 'M 3 76 Q 3.6 86 -1 94 M 35 76 Q 34.4 85 39 93'],
+  // the dress: its shoulders slope from the neck, and the collar goes round the neck to a point in front
+  ['fill', 'dark', 'M -1 93 L 18 112 L 39 92 Q 52 98 78 101 L 80 156 L -0.5 156 L -0.5 140 Q -4 120 -10 101 Q -6 97 -1 93 Z'],
+  ['line', 'red', 'M 39 92 Q 52 98 78 101'],
+  ['fill', 'red', 'M -0.5 91 Q 7 103 18 111 L 5 126 Q -7 114 -14 100 Q -7 96 -0.5 91 Z M 38.5 90 Q 31 103 18 111 L 33 126 Q 48 114 58 100 Q 47 95 38.5 90 Z'],
+  ['line', 'red', 'M -14 100 Q -7 96 -0.5 91 Q 7 103 18 111 L 5 126 Q -7 114 -14 100 M 18 111 L 33 126 Q 48 114 58 100 Q 47 95 38.5 90 Q 31 103 18 111'],
+  // the edge of the lock and of the red tube at the left (as the movie has them) over the collar and the hair
+  ['fill', 'hair', 'M -20 79.5 L -18 79.5 Q -8.8 105 -1.9 133.2 L -1 142 L -10 140 Q -16 106 -27 79.5 Z'],
+  ['line', 'hair', 'M -18 79.5 Q -8.8 105 -1.9 133.2 L -1.2 137'],
+  ['line', 'red', 'M -20.3 66 L -20 78 L -30 78'],
+  // the face
+  ['fill', 'skin', 'M 12 -50 L 32 -50 L 60 -20 L 58 46 Q 57 61 47 70 Q 34 80 18 80.6 Q 8 80.6 -1.5 77.3 L 1 40 L 9 -34 Z'],
+  ['line', 'skin', 'M -19 65.9 Q -14 70.5 -7.8 74.1 Q -1.6 77.8 5 79.4 Q 11 80.8 18 80.6 Q 34 80 47 70 Q 57 61 58 46'],
   // her closed eyes and her laugh
   ['fill', 'eye', 'M -12 36 L -12.6 31 Q -6 21 1 21 Q 8 21.5 13 31 L 12.6 37 Q 6 29 0 29 Q -6 29 -12 36 Z'],
   ['fill', 'eye', 'M 26 35.5 L 25.4 30 Q 32 19 40 19 Q 48 19.5 54 29 L 53.6 35.5 Q 47 27.5 40 27.5 Q 33 27.5 26 35.5 Z'],
   ['fill', 'lip', 'M -7 46.5 Q 18 51.5 41 45 Q 38 73 18 74.8 Q -2 73 -7 46.5 Z'],
   ['fill', 'tongue', 'M -3.4 50 Q 18 54.3 37 48.6 Q 33 70.5 17 71.8 Q 1 70 -3.4 50 Z'],
   // the fringe: a short lock over the forehead, two long ones at the right
-  ['fill', 'hair', 'M 0 -70 L 3 -36 L 9.8 -35.5 L 17 -54 Q 18 -40 24 -28 Q 26 -40 29 -53 Q 33 -20 43 5 Q 44 -12 43 -26 Q 49 -4 59 15 L 74 20 L 74 -70 Z'],
-  ['line', 'hair', 'M -12 20 L 9.8 -35.5 L 17 -54 Q 18 -40 24 -28 Q 26 -40 29 -53 Q 33 -20 43 5 Q 44 -12 43 -26 Q 49 -4 59 15'],
+  ['fill', 'hair', 'M 0 -70 L 3 -36 L 9.8 -35.5 L 11.5 -40 Q 13 -27 20 -14 Q 24 -26 26 -38 Q 32 -14 43 6 Q 44 -10 43 -24 Q 49 -4 59 15 L 74 20 L 74 -70 Z'],
+  ['line', 'hair', 'M -12 20 L 9.8 -35.5 L 11.5 -40 Q 13 -27 20 -14 Q 24 -26 26 -38 Q 32 -14 43 6 Q 44 -10 43 -24 Q 49 -4 59 15'],
   // the light on the top of her hair, and its outline
   ['fill', 'shine', 'M -2 -90 Q 24 -99 50 -78 Q 50 -70 47 -62 Q 45 -72 39 -79 Q 38 -68 33 -58 Q 31 -73 24 -83 Q 22 -75 17 -68 Q 16 -78 10 -85 Q 5 -89 -2 -90 Z'],
   ['fill', 'shine', 'M 68 -82 Q 80 -60 82 -28 Q 82 6 89 34 Q 78 14 75 -16 Q 75 -52 68 -82 Z'],
