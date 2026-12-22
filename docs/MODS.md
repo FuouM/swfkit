@@ -140,3 +140,10 @@ The source files are large (they have the Japanese glyphs) and are not in the re
   - Speech bubbles keep their form, so the text stays in the middle of the bubble.
   - The lyric line moves up into the bottom of the picture, with an outline. In shots with text at the bottom of the picture (dialogue, a numbered list), it goes to the top. The note "This work is fiction" goes to the lower left corner.
   - The end card uses the whole stage. There the mod shows the stage height, widened to 16:9.
+
+## The mods of iosys_toho9_sansuukyoushitsu
+
+- `wide`: 16:9. The mod removes the two bars and shows the whole picture (y 23..336 px) and 38 px more on each side.
+  - A background that ends near the edge of the stage stretches a little. The garden, the forest behind Suwako and the wall with the octagonal window keep their form (`sides.ts`): the garden already fills the picture, the forest goes on with the long forest of the first shot, and the wall gets more panel and rail.
+  - The movie drops some objects at the edge of its stage while they still move: Marisa on the title, the bus, the passengers, Eirin, Cirno. `TRAVELS` in `sides.ts` lists them. They go on at their speed to the edge of the 16:9 box.
+  - The lyric line moves up into the bottom of the picture, and in the chorus over the band of "◎バカ". Captions at the bottom of the picture move up over it (`CAPTIONS` in `wide.ts`).

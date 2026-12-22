@@ -122,9 +122,21 @@ const GREYS: ReadonlyMap<number, number> = new Map([
   [133, 64], [113, 75], [88, 75], [115, 74], [96, 75], [107, 75], [91, 75],
 ]);
 
-/** The long forest in grey. */
-function greyForest(doc: SwfDoc): Shape {
+/** Points of the long forest at the joint of its two copies, where the ground has a step, and where they go (twips): the
+ *  edges of the bushes and of the ground then run on in one line. */
+const JOINT: ReadonlyMap<string, readonly [number, number]> = new Map([
+  ['-55,2199', [-600, 2165]], ['-362,1997', [-400, 1950]], ['-307,1905', [-290, 1915]],
+  ['-178,1960', [-178, 1925]], ['-55,1925', [-55, 1905]], ['-55,1865', [40, 1885]],
+]);
+
+/** The long forest without the step at its joint. */
+function smoothForest(doc: SwfDoc): Shape {
   const s = shapeOf(doc, LONG_FOREST, 'wide');
+  return { ...s, paths: s.paths.map((p) => ({ ...p, path: mapPath(p.path, (x, y) => JOINT.get(`${x},${y}`) ?? [x, y]) })) };
+}
+
+/** Forest `s` in grey. */
+function greyForest(s: Shape): Shape {
   const fills = s.fills.map((f) => {
     if (f.type !== 'solid') return f;
     const g = GREYS.get(f.color[0]) ?? f.color[0];
@@ -136,7 +148,8 @@ function greyForest(doc: SwfDoc): Shape {
 /** An edit that puts the long forest in place of the forests behind Suwako: right of the middle with its left copy over
  *  the art of the shot, left of the middle with its right copy, so the art goes on to both sides. */
 function longForest(define: Define, doc: SwfDoc): (f: ModFrame) => void {
-  const chars = new Map([[873, LONG_FOREST], [926, define(greyForest(doc)).id]]);
+  const long = smoothForest(doc);
+  const chars = new Map([[873, define(long).id], [926, define(greyForest(long)).id]]);
   const far = 40000;
   const half = (xmin: number, xmax: number) => define(solid([rect({ xmin, xmax, ymin: -far, ymax: far })], [0, 0, 0, 255])).id;
   const halves = [half(0, far), half(-far, 0)];
