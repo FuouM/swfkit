@@ -8,19 +8,19 @@
 // - The panels of the library and the sky have an inner shadow at their left and right ends, at the edges of the
 //   picture. The panels get 6 px wider on each side, so their ends are outside the picture.
 // From 68 s the lyric line (depth 371) is in the bottom bar. The mod moves it up into the bottom of the picture and
-// gives it a black outline. The big words "why why why why don't I miss you a lot, forever?" (84..90 s) reach down to
+// gives it the edges of sub.ts. The big words "why why why why don't I miss you a lot, forever?" (84..90 s) reach down to
 // the same place: they get a little smaller, so both can be read.
-import type { Filter, Matrix } from '../../src/format/doc';
+import type { Matrix } from '../../src/format/doc';
 import { mul } from '../../src/geom';
 import { defineMod, type Box } from '../../src/mod';
-import { glow } from '../kit';
+import { relook } from '../sub';
+import { LYRICS, SUB } from './sub';
 
 /** The 16:9 band of the stage (twips). */
 const BAND: Box = { x: 0, y: 900, width: 9600, height: 5400 };
 const BARS = 370, FRAME = 372, LYRIC = 371;
 /** The lyric line goes up by this distance (twips): its bottom goes from y 349 px to y 307 px. */
 const LIFT = 840;
-const OUTLINE: Filter[] = [glow([0, 0, 0, 255], 3, 6)];
 
 /** The scale by `k` along one axis that keeps the points at `at` (twips) of that axis. */
 const scaleX = (k: number, at: number): Matrix => ({ a: k, b: 0, c: 0, d: 1, tx: at * (1 - k), ty: 0 });
@@ -59,16 +59,20 @@ export default defineMod({
   title: '16:9',
   movie: 'lroom_marisa_stole',
   stage: BAND,
-  load: () => (_tick, f) => {
-    f.remove({ path: [BARS] });
-    f.remove({ path: [FRAME] });
-    f.edit({ char: MOVED }, (c) => {
-      const longer = CARDS.get(c.char);
-      c.matrix = longer ? mul(c.matrix, longer) : mul(PANELS.has(c.char) ? PAST_EDGES : CLEAR, c.matrix);
-    });
-    f.edit({ path: [LYRIC] }, (c) => {
-      c.matrix = { ...c.matrix, ty: c.matrix.ty - LIFT };
-      c.filters = OUTLINE;
-    });
+  load: (define, doc) => {
+    // the lines of the movie in the look of the English ones (whose shapes the `english` mod has put in already)
+    const lines = relook(define, doc, LYRICS, SUB, 0.25);
+    return (_tick, f) => {
+      f.swap(lines);
+      f.remove({ path: [BARS] });
+      f.remove({ path: [FRAME] });
+      f.edit({ char: MOVED }, (c) => {
+        const longer = CARDS.get(c.char);
+        c.matrix = longer ? mul(c.matrix, longer) : mul(PANELS.has(c.char) ? PAST_EDGES : CLEAR, c.matrix);
+      });
+      f.edit({ path: [LYRIC] }, (c) => {
+        c.matrix = { ...c.matrix, ty: c.matrix.ty - LIFT };
+      });
+    };
   },
 });

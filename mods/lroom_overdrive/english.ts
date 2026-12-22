@@ -14,7 +14,10 @@ import { HAND } from '../fonts/hand';
 import { HEAVY } from '../fonts/heavy';
 import { MARKER } from '../fonts/marker';
 import { ROUND } from '../fonts/round';
-import { joinShapes, lettering, letterShapes, type LetterStyle } from '../letter';
+import { POP } from '../fonts/pop';
+import { fontsOf, joinShapes, lettering, letterShapes, restyle, type LetterStyle } from '../letter';
+import { subtitle } from '../sub';
+import { LYRIC, SUB } from './sub';
 import { children, circle, composer, glow, growBox, inPlace, kid, layout, linesOf, merge, rect, shapeOf, solid, subset, textOf, type Align } from '../kit';
 
 const DARK: Rgba = [83, 80, 90, 255], RED: Rgba = [255, 0, 0, 255], WHITE: Rgba = [255, 255, 255, 255];
@@ -37,6 +40,9 @@ interface Fit {
   align?: Align;
   colors?: Rgba[];
   filters?: Filter[];
+  /** The font (default: `POP`, for the heavy pop letters of the movie), and the weight that its strokes get (px). */
+  font?: Font;
+  bold?: number;
 }
 
 /** The English text of each Japanese static text, by character id. */
@@ -60,14 +66,13 @@ const TEXTS: Record<number, Fit> = {
       'When a pigment disorder leaves very little pigment, the blood shows through',
       'and the eyes are red. This is also why white rabbits have red eyes. (Wikipedia)',
     ].join('\n'),
-    align: 'left',
+    align: 'left', font: ROUND, bold: 0.12,
   },
-  177: { en: 'bunny ears bunny ears bunny ears bunny ears', w: 420 },
   // the labels with an arrow
   232: { en: 'loincloth', keep: [0], filters: [glow(DARK, 1, 3)] },
   242: { en: 'Udongein', keep: [0], filters: [glow(DARK, 1, 3)] },
   // the speech bubble
-  248: { en: 'Udongeiiin~' },
+  248: { en: 'Udongeiiin~', font: CUTE, bold: 0.35 },
   // the manga panel (vertical Japanese lines)
   // an old net joke with 初月 in it; the song sings it as 初月イージモード, so the English says easy mode
   299: { en: 'Ehh, no way!\nStill on easy?', area: [-400, 0, 800, 820] },
@@ -77,11 +82,11 @@ const TEXTS: Record<number, Fit> = {
   310: { en: "Easy mode's only OK till grade school, right~", w: 58, size: 11 },
   314: { en: 'Kyaha\nhahaha', w: 48, size: 11 },
   // the maker on the box of the medicine
-  397: { en: 'Hourai Pharma' },
+  397: { en: 'Hourai Pharma', font: ROUND },
   // the end screen
-  585: { en: 'Stops at the Sore Spot and Melts at Once ~ Lunatic Udongein', keep: [0], align: 'left' },
-  587: { en: 'Touhou Tsukitourou', keep: [0, 1], w: 130, align: 'left' },
-  593: { en: '"Touhou Tsukitourou" info page', keep: [1], w: 220, align: 'left' },
+  585: { en: 'Stops at the Sore Spot and Melts at Once ~ Lunatic Udongein', keep: [0], align: 'left', font: HEAVY },
+  587: { en: 'Touhou Tsukitourou', keep: [0, 1], w: 130, align: 'left', font: HEAVY },
+  593: { en: '"Touhou Tsukitourou" info page', keep: [1], w: 220, align: 'left', font: HEAVY },
 };
 
 /** How an English text takes the place of a shape of Japanese words: in the box of the shape. */
@@ -109,7 +114,7 @@ const HEAVY_PLAIN: Look = { font: HEAVY };
 
 const SHAPES: Record<number, ShapeFit> = {
   // "Eyes are"
-  152: { en: 'Eyes are', color: DARK, w: 46, look: HEAVY_WHITE },
+  152: { en: 'Eyes are', color: DARK, w: 64, look: HEAVY_WHITE },
   // うさのみみ in round hand-drawn letters
   194: { en: 'bunny ears', color: PINK, look: { font: CUTE, edges: [{ px: 3.5, paint: WHITE }, { px: 1.2, paint: PINK }] } },
   // the cry on the face of the shadow, hand-written
@@ -248,7 +253,13 @@ export default defineMod({
   title: 'English',
   movie: 'lroom_overdrive',
   load: (define, doc) => {
-    const font = define(ROUND);
+    const defined = new Map<Font, Font>();
+    const fonts = (f: Font) => {
+      let d = defined.get(f);
+      if (!d) defined.set(f, d = define(f));
+      return d;
+    };
+    const font = fonts(POP), heavy = fonts(HEAVY);
     const swaps = new Map<number, number>();
     const edges = new Map<number, Filter[]>();
     const composed = new Map<number, Map<number, Instance>>();
@@ -257,7 +268,12 @@ export default defineMod({
       swaps.set(from, id);
       if (filters) edges.set(id, filters);
     };
-    for (const [id, fit] of Object.entries(TEXTS)) put(Number(id), english(textOf(doc, Number(id), 'english'), fit, font), fit.filters);
+    for (const [id, fit] of Object.entries(TEXTS)) {
+      const t = english(textOf(doc, Number(id), 'english'), fit, fonts(fit.font ?? POP));
+      put(Number(id), fit.bold ? restyle(t, fontsOf(doc), { bold: fit.bold }) : t, fit.filters);
+    }
+    const ears = textOf(doc, LYRIC, 'english');
+    put(LYRIC, subtitle('bunny ears *bunny ears* bunny ears *bunny ears*', (ears.bounds.xmin + ears.bounds.xmax) / 40, linesOf(ears)[0]!.y / 20, SUB));
     for (const [id, fit] of Object.entries(SHAPES)) put(Number(id), inShape(shapeOf(doc, Number(id), 'english'), fit, font), fit.filters);
 
     // "Eyes are RED": RED in red, the left edge of the words on the left edge of 目が赤い
@@ -282,11 +298,11 @@ export default defineMod({
     });
 
     // the title of the original song: each glyph gets its part of the English title, at the place of that part
-    const songWidth = textWidth(SONG, font, SONG_SIZE);
+    const songWidth = textWidth(SONG, heavy, SONG_SIZE);
     SONG_GLYPHS.forEach((id, k) => {
       const a = Math.round((k * SONG.length) / 7), z = Math.round(((k + 1) * SONG.length) / 7);
-      const x = SONG_END - songWidth + textWidth(SONG.slice(0, a), font, SONG_SIZE) - SONG_X[k]! / 20;
-      put(id, text(SONG.slice(a, z), font, x, 121 / 20, { size: SONG_SIZE, color: DARK }), [glow(DARK, 1, 3)]);
+      const x = SONG_END - songWidth + textWidth(SONG.slice(0, a), heavy, SONG_SIZE) - SONG_X[k]! / 20;
+      put(id, text(SONG.slice(a, z), heavy, x, 121 / 20, { size: SONG_SIZE, color: DARK }));
     });
 
     // the title card: a moon of its own with the ears and the grey edge of the movie above the words
@@ -304,6 +320,15 @@ export default defineMod({
       kid(define(solid([circle(0, 0, 1950)], [255, 255, 153, 255])).id, 4),
       kid(define(subset(title, (k) => k >= 3 && k <= 8)).id, 5),
       kid(define(words).id, 6),
+    ]));
+
+    // the cry beside Reisen's open mouth: the letters in place of あ, over the long stroke of the movie
+    const cry = shapeOf(doc, 163, 'english');
+    const isCry = (k: number, b: Rect) => k === 16 && b.xmin > 2040 && b.ymax < -2100;
+    const ah = subset(cry, isCry).bounds;
+    put(163, joinShapes([
+      subset(cry, (k, b) => !isCry(k, b)),
+      lettering('Ah', { font: MARKER, size: 27, face: DARK, x: (ah.xmin + ah.xmax) / 40, y: (ah.ymin + ah.ymax) / 40 }),
     ]));
 
     // the stomps: the bars of the shape and STOMP in place of どし

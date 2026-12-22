@@ -3,7 +3,7 @@
 import type { Filter, Font, Rect, Rgba, Shape, StaticText } from '../../src/format/doc';
 import { object, type Define, type ModFrame } from '../../src/mod';
 import { glow, growBox, layout, pathBox, rect, solid, subpaths, type Align } from '../kit';
-import { lettering, type LetterStyle, type Paint } from '../letter';
+import { lettering, restyle, type LetterStyle, type Paint } from '../letter';
 
 /** The look of a label drawn as lettering (a shape of glyph outlines with edges) in place of a text. `face`: default
  *  the colour of the label. */
@@ -65,7 +65,7 @@ export interface Label {
   outline?: readonly (readonly [Rgba, number])[];
   /** Keep these baselines (twips) and this distance between them: one line of `en` on each, shrunk to the width. */
   keep?: { first: number; lead: number };
-  /** Lettering in place of a text, centred in the box and shrunk to its width. Its edges take the place of `outline`. */
+  /** Lettering in place of a text, centred in the box and shrunk to its width (or on the lines of `keep`). Its edges take the place of `outline`. */
   look?: Look;
 }
 
@@ -83,6 +83,10 @@ export function label(l: Label, b: Rect, font: Font): StaticText | Shape {
   const [xmin, ymin, xmax, ymax] = l.area ?? [b.xmin, b.ymin, b.xmax, b.ymax];
   const box = growBox({ xmin, ymin, xmax, ymax }, l.w, l.h, l.align);
   const size = l.size ?? ((box.ymax - box.ymin) / 20) * 0.9;
+  if (l.look && l.keep) {
+    const { font: own } = l.look;
+    return restyle(layout(l.en, own, box, size, l.align ?? 'center', [l.color], l.keep).t, () => own, l.look);
+  }
   if (l.look) {
     return lettering(l.en, {
       ...l.look, face: l.look.face ?? l.color, size, align: l.align ?? 'center',

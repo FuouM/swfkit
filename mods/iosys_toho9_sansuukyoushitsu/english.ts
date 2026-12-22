@@ -26,9 +26,13 @@ interface Part {
 const WHITE: Rgba = [255, 255, 255, 255], BLACK: Rgba = [0, 0, 0, 255], BLUE: Rgba = [70, 108, 146, 255];
 const RED: Rgba = [221, 48, 27, 255], PINK: Rgba = [237, 136, 135, 255], GREY: Rgba = [62, 65, 62, 255];
 
-/** The lyric line under the picture (root depth 241): blue glyphs with a white outline, up to 460 px wide. The edge
- *  does not shrink with the line, so the spaces are wide and the long lines short. */
-const lyric = (en: string): Part => ({ labels: [{ en, w: 460, size: 17, color: BLUE, look: { font: POP, wordSpace: 0.6, edges: [{ px: 2.5, paint: WHITE }] } }] });
+/** The lyric line under the picture (root depth 241): blue glyphs with a white outline and a thin blue rim, up to 460 px
+ *  wide. The edges do not shrink with the line, so the spaces are wide and the long lines short. */
+const LYRIC_LOOK: Look = {
+  font: POP, wordSpace: 0.5, face: { stops: [[0, [98, 150, 205, 255]], [1, [44, 82, 138, 255]]] },
+  edges: [{ px: 3.6, paint: [52, 84, 128, 255], dy: 0.6 }, { px: 2.8, paint: WHITE }],
+};
+const lyric = (en: string): Part => ({ labels: [{ en, w: 460, size: 18, color: BLUE, look: LYRIC_LOOK }] });
 const STUPID3 = lyric('Stu~pid, stu~pid   Stu~pid, stu~pid   Stu~pid, stu~pid');
 const STUPID2 = lyric('Stu~pid, stu~pid   Stu~pid, stu~pid');
 const STUPID1 = lyric('Stu~pid, stu~pid!');
@@ -83,10 +87,10 @@ const OPTION_CUTS: Area[] = [[440, 1290, 3350, 1640], [440, 1920, 2700, 2275], [
  *  these boxes). */
 const LOGO_INK = [0xffffff, 0xa1a9d1, 0x3c65ac];
 const LOGO: Rgba = [60, 101, 172, 255];
-/** The title: round white letters with a blue edge and a lavender halo, bold by a white edge. */
+/** The title: pop white letters with a blue edge and a lavender halo. */
 const LOGO_LOOK: Look = {
-  font: ROUND, face: WHITE,
-  edges: [{ px: 6.5, paint: [161, 169, 209, 255] }, { px: 4.5, paint: LOGO }, { px: 1.2, paint: WHITE }],
+  font: POP, face: WHITE,
+  edges: [{ px: 6.5, paint: [161, 169, 209, 255] }, { px: 4.5, paint: LOGO }],
 };
 /** The three lines of chalk (white, staggered as Cirno wrote them). */
 const CHALK: Part = {
@@ -97,14 +101,18 @@ const CHALK: Part = {
   ],
 };
 
+/** The letters of the end card, white with a blue edge or blue with a white one, as the lines in English of the movie. */
+const CARD_LOOK: Look = { font: POP, edges: [{ px: 1.8, paint: BLUE }] };
+const CARD_BLUE: Look = { font: POP, edges: [{ px: 2.2, paint: WHITE }] };
+
 /** The lines of the end card, moved by `dx`, `dy` twips (the card as it comes in is the same art at another place). */
 function endCard(dx: number, dy: number): Part {
   const at = ([x0, y0, x1, y1]: Area): Area => [x0 + dx, y0 + dy, x1 + dx, y1 + dy];
-  const line = (en: string, area: Area): Label => ({ en, area: at(area), size: 20, align: 'left', color: WHITE, outline: [[BLUE, 1.5]] });
+  const line = (en: string, area: Area): Label => ({ en, area: at(area), size: 19, align: 'left', color: WHITE, look: CARD_LOOK });
   return {
     cut: ([[3200, 1160, 6560, 1780], [3530, 1870, 9300, 2310], [4030, 2340, 8660, 2790], [4030, 2830, 9360, 3300], [4020, 3870, 7180, 4330]] satisfies Area[]).map((a) => ({ area: at(a) })),
     labels: [
-      { en: 'Touhou Hyousetsu Kashuu', area: at([3212, 1175, 7400, 1769]), size: 28, align: 'left', color: BLUE, outline: [[WHITE, 2]] },
+      { en: 'Touhou Hyousetsu Kashuu', area: at([3212, 1175, 7400, 1769]), size: 26, align: 'left', color: BLUE, look: CARD_BLUE },
       line("Cirno's Perfect Math Class", [3549, 1881, 9291, 2296]),
       line('Original Work : Team Shanghai Alice ZUN', [4058, 2355, 9291, 2773]),
       line('Original Song : EoSD “Tomboyish Girl in Love”', [4041, 2842, 9350, 3286]),
@@ -170,7 +178,7 @@ const PARTS: Record<number, Part> = {
     })),
   },
   // the quality menu of the first frame
-  4: { cut: [{ area: [4300, 4800, 5300, 5400] }], labels: [{ en: 'Quality', area: [3900, 4853, 5480, 5344], color: BLUE, outline: [[WHITE, 2]] }] },
+  4: { cut: [{ area: [4300, 4800, 5300, 5400] }], labels: [{ en: 'Quality', area: [3900, 4853, 5480, 5344], size: 17, color: BLUE, look: CARD_BLUE }] },
   // the chalk board of the first scene, in Cirno's hand (she cannot spell); it shakes between two shapes
   94: CHALK,
   95: CHALK,
@@ -229,7 +237,7 @@ const PARTS: Record<number, Part> = {
         'Ranger - two Lysander F',
         'GOOD LUCK!',
       ].join('\n'),
-      area: [6559, 2977, 10600, 5053], size: 7, align: 'left', color: WHITE, keep: { first: 3090, lead: 164.6 },
+      area: [6559, 2977, 10600, 5053], size: 7.4, align: 'left', color: WHITE, keep: { first: 3090, lead: 164.6 }, look: { font: HAND, bold: 0.12 },
     }],
   },
   // the board of the last joke
@@ -258,7 +266,7 @@ const PARTS: Record<number, Part> = {
   // the chosen line: pink glyphs (shapes 481, 484 of their own) on the grey glyphs of the menu. The English pink line
   // is the grey line in pink at the same place (its box moved into the space of the pink shape), so it covers it
   481: { labels: [{ ...CONTINUE, area: [-1236, -139, 1277, 179], color: PINK, look: optionLook(PINK) }] },
-  482: { labels: [{ en: 'Beaten Black and Blue', w: 90, size: 20, color: RED, outline: [[WHITE, 2]] }] },
+  482: { labels: [{ en: 'Beaten Black and Blue', w: 110, size: 20, color: RED, look: { font: MARKER, edges: [{ px: 2.2, paint: WHITE }] } }] },
   483: { cut: menuCuts(...OPTION_CUTS.slice(1)), labels: [RETURN, SAVE, RESTART] },
   484: { labels: [{ ...RETURN, area: [-1072, -149, 1113, 180], color: PINK, look: optionLook(PINK) }] },
   485: { cut: menuCuts(TITLE_CUT, OPTION_CUTS[0]!), labels: [TITLE, CONTINUE] },
@@ -268,8 +276,8 @@ const PARTS: Record<number, Part> = {
   1345: endCard(-6480, -4047),
   1357: endCard(0, 0),
   // the two links of the end card
-  1347: { cut: [{ area: [380, -10, 3400, 390] }], labels: [{ en: '“Touhou Hyousetsu Kashuu” special site', area: [440, 0, 4400, 378], size: 17, align: 'left', color: BLUE, outline: [[WHITE, 2]] }] },
-  1351: { cut: [{ area: [380, -10, 3500, 390] }], labels: [{ en: 'IOSYS official site', area: [440, 0, 4400, 378], size: 17, align: 'left', color: BLUE, outline: [[WHITE, 2]] }] },
+  1347: { cut: [{ area: [380, -10, 3400, 390] }], labels: [{ en: '“Touhou Hyousetsu Kashuu” special site', area: [440, 0, 4400, 378], size: 15, align: 'left', color: BLUE, look: CARD_BLUE }] },
+  1351: { cut: [{ area: [380, -10, 3500, 390] }], labels: [{ en: 'IOSYS official site', area: [440, 0, 4400, 378], size: 15, align: 'left', color: BLUE, look: CARD_BLUE }] },
 };
 
 /** A label ready to add: its text and the outlines of its object. */

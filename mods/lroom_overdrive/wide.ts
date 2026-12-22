@@ -9,13 +9,15 @@
 //   and the lightnings grow to reach the sides; one figure moves out; the speech bubble of the formula widens.
 // - Figures and rooms that end just past the stage get their missing parts (art.ts).
 // - Some shots show the picture between two dark bars: the mod removes the bars, so the picture fills the height;
-//   the lyric line of the lower bar moves up to the sky and gets a dark outline there.
-import { playRange, type DocCharacter, type Filter, type Matrix, type Rgba, type Shape } from '../../src/format/doc';
+//   the lyric line of the lower bar moves up to the sky, with the edges of sub.ts.
+import { playRange, type DocCharacter, type Matrix, type Rgba, type Shape } from '../../src/format/doc';
 import { box, mul } from '../../src/geom';
 import { defineMod, object, type Box } from '../../src/mod';
 import type { Instance } from '../../src/play';
-import { glow, mapShape, pathBox, shapeOf, subpaths, subset, widen } from '../kit';
+import { mapShape, pathBox, shapeOf, subpaths, subset, widen } from '../kit';
+import { relook } from '../sub';
 import { sideArt } from './art';
+import { LYRIC, SUB } from './sub';
 
 /** The 16:9 box around the stage (twips). */
 const WIDE: Box = { x: -1600, y: 0, width: 12800, height: 7200 };
@@ -120,11 +122,10 @@ const BAR_PARTS = new Set([174, 195, 196]);
 const BARS_AND_ART = [216, 217, 220, 221, 250, 255, 256, 258];
 const DARK: Rgba = [83, 80, 90, 255];
 /** The lyric line in the lower bar (root depth 21, ticks 1604..1678): with the bars gone the faces fill the bottom, so
- *  it moves up to the empty sky at the top (twips) and gets a dark outline. */
+ *  it moves up to the empty sky at the top (twips) with the look of sub.ts. */
 const BAR_LYRIC = 21;
 const BAR_LYRIC_TICKS = [1604, 1678];
 const BAR_LYRIC_UP = 5600;
-const OUTLINE: Filter[] = [glow(DARK, 3, 6)];
 
 /** Shape `s` with the x of the points of paths `paths` that are outside `keep` moved out, so that the outer points
  *  (the box of the shape) reach `side` on each side. */
@@ -171,6 +172,7 @@ export default defineMod({
     for (const [id, cx, part, k = K] of WIDEN) swaps.set(id, define(widen(shapeOf(doc, id, 'wide'), cx, k, part)).id);
     // room 378: its upper/middle tatami mats and border subpaths end at x ±4800; pull their outer edges out to ±6400
     swaps.set(378, define(mapShape(shapeOf(doc, 378, 'wide'), (x, y) => [x >= 4790 ? 6400 : x <= -4790 ? -6400 : x, y], (k) => k <= 3)).id);
+    for (const [id, to] of relook(define, doc, [LYRIC], SUB, 0.7)) swaps.set(id, to);
     for (const id of BARS_AND_ART) swaps.set(id, define(subset(shapeOf(doc, id, 'wide'), (k) => k !== 0)).id);
     swaps.set(BUBBLE, define(spread(shapeOf(doc, BUBBLE, 'wide'), BUBBLE_PATHS, BUBBLE_KEEP, BUBBLE_SIDE)).id);
     const frames = doc.root.frames, from = playRange(doc).from;
@@ -228,8 +230,6 @@ export default defineMod({
       f.remove({ char: gone });
       if (tick >= BAR_LYRIC_TICKS[0]! && tick <= BAR_LYRIC_TICKS[1]!) {
         f.edit({ path: [BAR_LYRIC] }, (c) => {
-          if (doc.characters[c.char]?.kind !== 'text') return;
-          c.filters = OUTLINE;
           c.matrix = { ...c.matrix, ty: c.matrix.ty - BAR_LYRIC_UP };
         });
       }

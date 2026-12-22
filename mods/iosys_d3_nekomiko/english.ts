@@ -9,8 +9,10 @@
 import type { Filter, Font, Matrix, PlaceOp, Rect, Rgba, Shape, StaticText, SwfDoc } from '../../src/format/doc';
 import { defineMod, text, textWidth } from '../../src/mod';
 import { CUTE } from '../fonts/cute';
+import { HAND } from '../fonts/hand';
 import { HEAVY } from '../fonts/heavy';
-import { ROUND } from '../fonts/round';
+import { MINCHO } from '../fonts/mincho';
+import { POP } from '../fonts/pop';
 import { joinShapes, lettering, letterShapes, type LetterStyle } from '../letter';
 import { glow, merge, metrics, textOf } from '../kit';
 
@@ -137,20 +139,23 @@ function credit(c: Credit, doc: SwfDoc, font: Font, define: (t: StaticText) => S
   return { outline: c.outline, slots: out, keep };
 }
 
-/** A text that takes the place of a Japanese text: centred on it, em `size` at most, shrunk to `w` x `h` (px, in the
- *  space of the text). */
-interface Fit { en: string; size: number; w: number; h: number }
+/** Lettering that takes the place of a Japanese text: centred on it, em `size` at most, shrunk to `w` px (in the space
+ *  of the text), in letters like those of the text. */
+interface Fit { en: string; size: number; w: number; look: Pick<LetterStyle, 'font' | 'bold' | 'turn' | 'lead' | 'tracking'> }
+
+/** The thin caption letters of the opening. */
+const CAPTION: Fit['look'] = { font: HAND, bold: 0.3, tracking: 0.02 };
 
 const TEXTS: Record<number, Fit> = {
   // the opening, between the shots of Reimu
-  30: { en: 'Do you love me?', size: 25, w: 300, h: 40 },
-  33: { en: 'What are you doing?', size: 25, w: 300, h: 40 },
-  37: { en: 'Drunk and swaying', size: 25, w: 300, h: 40 },
-  39: { en: 'Staggering, of course', size: 25, w: 300, h: 40 },
+  30: { en: 'Do you love me?', size: 25, w: 300, look: CAPTION },
+  33: { en: 'What are you doing?', size: 25, w: 300, look: CAPTION },
+  37: { en: 'Drunk and swaying', size: 25, w: 300, look: CAPTION },
+  39: { en: 'Staggering, of course', size: 25, w: 300, look: CAPTION },
   // the speech bubble of Sanae
-  517: { en: 'Drunk', size: 36, w: 62, h: 40 },
+  517: { en: 'Drunk', size: 36, w: 52, look: { font: HEAVY, turn: -5 } },
   // the slip on Reimu's forehead
-  529: { en: 'No\nCash', size: 24, w: 28, h: 46 },
+  529: { en: 'No\nCash', size: 20, w: 29, look: { font: MINCHO, lead: 21, bold: 0.2 } },
 };
 
 /** The parts of the big text "妖怪 / 退治" (character 536), by its glyphs that are not spaces: two rows of two, left
@@ -190,17 +195,17 @@ export default defineMod({
   title: 'English',
   movie: 'iosys_d3_nekomiko',
   load: (define, doc) => {
-    const font = define(ROUND);
+    const font = define(POP);
     const jpText = (id: number) => textOf(doc, id, 'english');
     const swaps = new Map<number, number>();
     for (const [id, fit] of Object.entries(TEXTS)) {
       const jp = jpText(Number(id));
       const c = mid(jp.bounds);
-      swaps.set(jp.id, define(centred(fit.en, font, c.x, c.y, fit.size, fit.w, fit.h, jp.runs[0]!.color)).id);
+      swaps.set(jp.id, define(lettering(fit.en, { ...fit.look, size: fit.size, width: fit.w, x: c.x, y: c.y, face: jp.runs[0]!.color })).id);
     }
     // "こどもぎんこう" (Kids' Bank), down the slip of the toy money: the English text turns a quarter turn to run down it
     const bank = jpText(524), bankMid = mid(bank.bounds);
-    swaps.set(bank.id, define(turned(centred("KIDS' BANK", font, 0, 0, 30, 200, 40, bank.runs[0]!.color), bankMid.x * 20, bankMid.y * 20)).id);
+    swaps.set(bank.id, define(turned(centred("KIDS' BANK", define(HEAVY), 0, 0, 30, 200, 40, bank.runs[0]!.color), bankMid.x * 20, bankMid.y * 20)).id);
     // "妖怪退治" (monster slaying): each English part on the place of one glyph, in heavy letters as the glyphs are; the
     // parts of a row meet in the middle
     const big = jpText(536);

@@ -1,5 +1,6 @@
 // Marisa Stole the Precious Thing in English. The mod changes these parts of the movie:
-// - Static texts (the lyric line, the end card): the mod replaces the Japanese runs of a text with English runs in the
+// - The lyric line gets the lettering of sub.ts.
+// - Static texts (the end card): the mod replaces the Japanese runs of a text with English runs in the
 //   same font size, colour and line, and keeps the runs that are already English. The line keeps its anchor (left,
 //   centre or right) and shrinks when it is wider than its box.
 // - The speech bubble of the last scenes shows glyph by glyph: each glyph is an object of its own. The mod removes the
@@ -16,7 +17,9 @@ import { HAND } from '../fonts/hand';
 import { HEAVY } from '../fonts/heavy';
 import { POP } from '../fonts/pop';
 import { lettering, type LetterStyle } from '../letter';
-import { children, composer, fontOf, kid, reveal, revealSteps, shapeOf, subset, textOf, type Align } from '../kit';
+import { children, composer, fontOf, kid, linesOf, reveal, revealSteps, shapeOf, subset, textOf, type Align } from '../kit';
+import { subtitle } from '../sub';
+import { SUB } from './sub';
 
 const INK: Rgba = [89, 85, 110, 255], WHITE: Rgba = [255, 255, 255, 255], RED: Rgba = [217, 81, 81, 255], HEART: Rgba = [204, 0, 0, 255];
 
@@ -28,20 +31,22 @@ interface Runs {
   w?: number;
 }
 
-/** The lyric line may use most of the stage width. */
-const LYRIC = 460;
+/** The lyric line (root depth 371, under the picture), by the character of the line of the movie: also the parts that
+ *  the song sings in English, so that all lines have one look (see sub.ts). `*` marks the words in the accent colour. */
+const LYRIC: Record<number, string> = {
+  378: '*Hate you, hate you* loving',
+  457: "*Who? Who?* can't be alive without you",
+  514: 'Why, oh why, I wonder',
+  573: "*why why why why* don't I miss you a lot, forever?",
+  610: "I don't know",
+  648: 'any such *magic*',
+  674: 'If I tell you how I feel, it will *break*',
+  738: "Because I'm different",
+  745: 'from you',
+  755: "Don't go stealing people's *hearts* so easily, either",
+};
 
 const RUNS: Record<number, Runs> = {
-  // the lyric line (root depth 371, under the picture)
-  378: { en: { 0: 'Hate you, hate you  ' }, anchor: 'center', w: LYRIC },
-  457: { en: { 0: 'Who? Who?  ' }, anchor: 'center', w: LYRIC },
-  514: { en: { 0: 'Why, oh why, I wonder' }, anchor: 'center', w: LYRIC },
-  610: { en: { 0: "I don't know" }, anchor: 'center', w: LYRIC },
-  648: { en: { 0: 'any such magic' }, anchor: 'center', w: LYRIC },
-  674: { en: { 0: 'If I tell you how I feel, it will break' }, anchor: 'center', w: LYRIC },
-  738: { en: { 0: "Because I'm different" }, anchor: 'center', w: LYRIC },
-  745: { en: { 0: 'from you' }, anchor: 'center', w: LYRIC },
-  755: { en: { 0: "Don't go stealing people's hearts so easily, either" }, anchor: 'center', w: LYRIC },
   // the end card: the title, the credits and the buttons (each button has an up and an over text)
   873: { en: { 1: '  Marisa Stole the Precious Thing' }, anchor: 'center' },
   874: { en: { 4: '  Karin Fujisaki' }, anchor: 'center' },
@@ -264,6 +269,10 @@ export default defineMod({
     const font = fontOf(doc, 2, 'english');
     const swaps = new Map<number, number>();
     for (const [id, plan] of Object.entries(RUNS)) swaps.set(Number(id), define(retext(textOf(doc, Number(id), 'english'), plan, font)).id);
+    for (const [id, en] of Object.entries(LYRIC)) {
+      const jp = textOf(doc, Number(id), 'english');
+      swaps.set(Number(id), define(subtitle(en, (jp.bounds.xmin + jp.bounds.xmax) / 40, linesOf(jp)[0]!.y / 20, SUB)).id);
+    }
     const letters = new Map<number, number>();
     // the parts of one line: the English width of each, the line centred on the line of the Japanese parts
     const atLine = clipPlayback(doc), shown = atLine.player.at(atLine.offset + LINE_TICK);

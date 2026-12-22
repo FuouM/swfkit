@@ -188,14 +188,14 @@ const CARDS: Card[] = [
   { shape: 68, cut: (k, y) => k === 7 || (k === 5 && y < -5), rows: [['Music', -204, -32, -81, -10], ['Flash', 93, -33, 195, -11]], ghost: 70 },
   // the name of the spell card over the chase, white letters with a dark edge on green leaves: 借符「大穴牟遅様の薬」
   {
-    shape: 8204, cut: (k) => k >= 2, rows: [[`Loan Sign "Lord Onamuji's Medicine"`, -100, -11, 110, 8]],
+    shape: 8204, cut: (k) => k >= 2, rows: [[`Loan Sign  "Lord Onamuji's Medicine"`, -100, -11, 110, 8]],
     color: [255, 255, 255, 255], filters: [glow(INK, 2, 10)],
   },
   // the other spell cards of the chase on the same leaves: 兎符「因幡の素兎」, 罠符「ピットフォール」 and
   // ドリ符「伝統と実績の金ダライ」 (ドリ: the Drifters, the comedy group of the falling washtub)
-  { shape: 8194, cut: (k) => k >= 2, rows: [['Rabbit Sign "Bare Rabbit of Inaba"', -100, -11, 110, 8]], color: [255, 255, 255, 255], filters: [glow(INK, 2, 10)] },
-  { shape: 8220, cut: (k) => k >= 2, rows: [['Trap Sign "Pitfall"', -100, -11, 110, 8]], color: [255, 255, 255, 255], filters: [glow(INK, 2, 10)] },
-  { shape: 8246, cut: (k) => k >= 2, rows: [['Drifters Sign "Tried-and-True Washtub"', -100, -11, 110, 8]], color: [255, 255, 255, 255], filters: [glow(INK, 2, 10)] },
+  { shape: 8194, cut: (k) => k >= 2, rows: [['Rabbit Sign  "Bare Rabbit of Inaba"', -100, -11, 110, 8]], color: [255, 255, 255, 255], filters: [glow(INK, 2, 10)] },
+  { shape: 8220, cut: (k) => k >= 2, rows: [['Trap Sign  "Pitfall"', -100, -11, 110, 8]], color: [255, 255, 255, 255], filters: [glow(INK, 2, 10)] },
+  { shape: 8246, cut: (k) => k >= 2, rows: [['Drifters Sign  "Tried-and-True Washtub"', -100, -11, 110, 8]], color: [255, 255, 255, 255], filters: [glow(INK, 2, 10)] },
   // the name of the spell card in the cut-in "Spell Attack": 狡兎三窟 (paths 14 and 15, a grey shadow and white
   // letters), a saying: a crafty rabbit has three burrows
   {

@@ -8,10 +8,15 @@
 import type { Font, Rgba, Shape, StaticText } from '../../src/format/doc';
 import { defineMod, object, text, textWidth } from '../../src/mod';
 import type { Instance } from '../../src/play';
+import { CUTE } from '../fonts/cute';
 import { HEAVY } from '../fonts/heavy';
+import { MARKER } from '../fonts/marker';
+import { MINCHO } from '../fonts/mincho';
 import { POP } from '../fonts/pop';
 import { ROUND } from '../fonts/round';
-import { lettering, type LetterStyle } from '../letter';
+import { joinShapes, lettering, letterShapes, restyle, type LetterStyle, type Restyle } from '../letter';
+import { subtitle } from '../sub';
+import { SUB } from './sub';
 import { children, composer, glow, growBox, inPlace, kid, layout, linesOf, merge, metrics, rect, reveal, revealSteps, row, shapeOf, subset, textOf, type Align } from '../kit';
 
 /** How an English text takes the place of a Japanese one. All sizes in stage px. */
@@ -28,7 +33,24 @@ interface Fit {
   align?: Align;
   /** Default: the colours of the Japanese lines. */
   colors?: Rgba[];
+  /** The letters: a font like that of the Japanese text, with its weight and edges. Default: `GOTHIC`. */
+  type?: Type;
 }
+
+/** A font with the weight and the edges of its letters. */
+interface Type extends Restyle { font: Font }
+
+/** The Japanese fonts of the movie and the letters that take their place: the soft gothic of the notes and the end card,
+ *  the heavy gothic of the signs, the brush of the old scroll and of the game over screen, the heavy mincho of the
+ *  shouts, the marker hand of the credits and the speech bubbles. */
+const GOTHIC: Type = { font: ROUND, bold: 0.25 };
+const SIGN: Type = { font: POP };
+const SERIF: Type = { font: MINCHO };
+const SHOUT: Type = { font: MINCHO, bold: 0.7 };
+const BRUSH: Type = { font: MARKER };
+const PEN: Type = { font: CUTE, bold: 0.8 };
+/** The heads over the names of the credits: smaller, so thinner. */
+const PEN_SMALL: Type = { font: CUTE, bold: 0.45 };
 
 /** A line that shows glyph by glyph. `under`: the depths of the sprite that holds the glyph objects ([] = the root);
  *  `members`: the characters of the glyph objects; `drop`: other characters there that go too (marks over glyphs);
@@ -47,81 +69,90 @@ interface Reveal {
   size: number;
   colors: Rgba[];
   align?: Align;
+  type: Type;
+  /** Big lettering in place of a text: the size of each line as a part of `size`, and the em of a line step (px). */
+  big?: { lineScale: number[]; lead: number };
+  /** The glyphs shake: the glyph object at `depth` has this ty (twips) at rest, and the English text moves as it does. */
+  rest?: number;
 }
 
-/** The English text for the Japanese text `jp`. */
-function english(jp: StaticText, fit: Fit, font: Font): StaticText {
-  return inPlace(fit.en, font, growBox(jp.bounds, fit.w, fit.h, fit.align), linesOf(jp), jp.matrix, fit);
+/** Text `t` with the weight and the edges of `type`: a shape, or the text itself when it has neither. */
+const typed = (t: StaticText, type: Type): StaticText | Shape => (type.bold || type.edges ? restyle(t, () => type.font, type) : t);
+
+/** The English text for the Japanese text `jp`. `fonts`: the font of the document for a font of a type. */
+function english(jp: StaticText, fit: Fit, fonts: (f: Font) => Font): StaticText | Shape {
+  const type = fit.type ?? GOTHIC;
+  return typed(inPlace(fit.en, fonts(type.font), growBox(jp.bounds, fit.w, fit.h, fit.align), linesOf(jp), jp.matrix, fit), type);
 }
 
-/** The lyric line under the picture may use most of the stage width. */
-const LYRIC = 500;
+/** The lyric line, by the character of the Japanese line (see sub.ts). `*` marks the words in the accent colour. */
+const LYRIC: Record<number, string> = {
+  15: '*Chi, chi, Chilmil*, I drink it, full of pep!',
+  25: '*Chi, chi, Chilmil*, powdered milk',
+  192: '*Chilmil, Chilmil*, full of pep, *Chilmil*',
+  202: '*Chilmil*! Drink it and your\nhead gets, *Chilmil*, smarter!',
+  224: '*Chilmil, Chilmil*, today too, *Chilmil*',
+  233: '*Chilmil*! Drink it and your head is\nin full bloom! It blooms! It falls!',
+  284: "I'll be reborn~!",
+  324: 'To size up the battle around you\nfast in a danmaku duel!',
+  374: "*Lactoferrin*: the protein\nthat makes Cirno's brain grow!",
+  396: 'Fire *Frost Columns* at once,\nto answer at once!',
+  420: "*Iron, minerals, vitamin C*:\na fighting fairy's good manners!",
+  445: "Melt ice into water,\nmix in the powder, and it's ready to drink!",
+  464: 'Called an idiot for hundreds of years!\nThose days are nearly over!',
+  477: '*Gensokyo TV Shopping!*\nOrder now and get one more can!!',
+  498: 'Support for growing brain nerves:\n*DHC sphingomyelin!*',
+  505: "I'm not an idiot, you know",
+  518: "I'm a kid who can do things, you know",
+  537: "It's just that I'm a little bit limited",
+  561: "But that doesn't make me an idiot",
+  662: 'Even if I get everything wrong',
+  686: 'Tomorrow will surely come',
+  713: "When morning comes,\nI'm full of pep that day too",
+  733: 'My turn begins!',
+  760: '*Chi, chi, Chilmil*, full of pep today too',
+  763: '*Chi, chi, Chilmil*, powdered mi•k?',
+};
 
 /** The English text of each Japanese text, by character id. */
 const TEXTS: Record<number, Fit> = {
-  // the lyric line (first in the opening, then under the picture at root depth 256)
-  15: { en: 'Chi, chi, Chilmil, I drink it, full of pep!', w: LYRIC },
-  25: { en: 'Chi, chi, Chilmil, powdered milk', w: LYRIC },
-  192: { en: 'Chilmil, Chilmil, full of pep, Chilmil', w: LYRIC },
-  202: { en: 'Chilmil! Drink it and your head gets, Chilmil, smarter!', w: LYRIC },
-  224: { en: 'Chilmil, Chilmil, today too, Chilmil', w: LYRIC },
-  233: { en: 'Chilmil! Drink it and your head is in full bloom! It blooms! It falls!', w: LYRIC },
-  284: { en: "I'll be reborn~!", w: LYRIC },
-  324: { en: 'To size up the battle around you fast in a danmaku duel!', w: LYRIC },
-  374: { en: "Lactoferrin: the protein that makes Cirno's brain grow!", w: LYRIC },
-  396: { en: 'Fire Frost Columns at once, to answer at once!', w: LYRIC },
-  420: { en: "Iron, minerals, vitamin C: a fighting fairy's good manners!", w: LYRIC },
-  445: { en: "Melt ice into water, mix in the powder, and it's ready to drink!", w: LYRIC },
-  464: { en: 'Called an idiot for hundreds of years! Those days are nearly over!', w: LYRIC },
-  477: { en: 'Gensokyo TV Shopping! Order now and get one more can!!', w: LYRIC },
-  498: { en: 'Support for growing brain nerves: DHC sphingomyelin!', w: LYRIC },
-  505: { en: "I'm not an idiot, you know", w: LYRIC },
-  518: { en: "I'm a kid who can do things, you know", w: LYRIC },
-  537: { en: "It's just that I'm a little bit limited", w: LYRIC },
-  561: { en: "But that doesn't make me an idiot", w: LYRIC },
-  662: { en: 'Even if I get everything wrong', w: LYRIC },
-  686: { en: 'Tomorrow will surely come', w: LYRIC },
-  713: { en: "When morning comes, I'm full of pep that day too", w: LYRIC },
-  733: { en: 'My turn begins!', w: LYRIC },
-  760: { en: 'Chi, chi, Chilmil, full of pep today too', w: LYRIC },
-  763: { en: 'Chi, chi, Chilmil, powdered mi•k?', w: LYRIC },
   // the note of the first scenes
-  71: { en: '* This work is fiction. It has nothing at all to do with real people, groups or events.', w: 340 },
+  71: { en: '* This work is fiction. It has nothing at all to do with real people, groups or events.', w: 340, type: { font: ROUND } },
   // the X over the second guess
-  83: { en: "It's not.", w: 60 },
+  83: { en: "It's not.", type: SERIF, w: 60 },
   // opening credits (the small heads over the names: two glyphs of Japanese, more width for the English, a smaller
   // em than the names)
-  127: { en: 'Original Work', w: 110, size: 13 },
-  128: { en: 'Team Shanghai Alice' },
-  129: { en: 'Original Song', w: 110, size: 13 },
-  130: { en: 'Tomboyish Girl in Love\n(Embodiment of Scarlet Devil)', h: 32 },
-  131: { en: 'Lyrics & Arrangement', w: 150, size: 13 },
-  133: { en: 'Vocals', w: 60, size: 13 },
-  134: { en: 'Akiha Aizora' },
-  135: { en: 'Voice Cast', w: 90, size: 13 },
-  136: { en: 'Movie', w: 60, size: 13 },
+  127: { en: 'Original Work', type: PEN_SMALL, w: 110, size: 13 },
+  128: { en: 'Team Shanghai Alice', type: PEN },
+  129: { en: 'Original Song', type: PEN_SMALL, w: 110, size: 13 },
+  130: { en: 'Tomboyish Girl in Love\n(Embodiment of Scarlet Devil)', type: PEN, h: 32 },
+  131: { en: 'Lyrics & Arrangement', type: PEN_SMALL, w: 150, size: 13 },
+  133: { en: 'Vocals', type: PEN_SMALL, w: 60, size: 13 },
+  134: { en: 'Akiha Aizora', type: PEN },
+  135: { en: 'Voice Cast', type: PEN_SMALL, w: 90, size: 13 },
+  136: { en: 'Movie', type: PEN_SMALL, w: 60, size: 13 },
   // the game over screen (twice) and the replay screen
-  270: { en: 'Beaten to Bits' },
-  271: { en: 'Continue and try again' },
-  272: { en: 'Return to the title' },
-  273: { en: 'Save the replay' },
-  274: { en: 'Start over from the top' },
-  286: { en: 'Continue and try again' },
-  287: { en: 'Return to the title' },
+  270: { en: 'Beaten to Bits', type: SERIF },
+  271: { en: 'Continue and try again', type: SERIF },
+  272: { en: 'Return to the title', type: SERIF },
+  273: { en: 'Save the replay', type: SERIF },
+  274: { en: 'Start over from the top', type: SERIF },
+  286: { en: 'Continue and try again', type: SERIF },
+  287: { en: 'Return to the title', type: SERIF },
   // the spell card names: they end at the right edge of the banner and may reach left over the picture
-  301: { en: '“Resurrection”', w: 200, align: 'right' },
-  308: { en: 'Touhou\n  Something\n    Somethingelse', align: 'left' },
-  345: { en: 'Divine Spirit “Fantasy Seal”', w: 300, align: 'right' },
-  378: { en: 'Lactoferrin' },
-  380: { en: 'Lactoferrin' },
-  384: { en: "Inside Cirno's brain" },
-  394: { en: 'Frost Sign “Frost Columns -Lunatic-”', w: 330, align: 'right' },
-  404: { en: 'Ice Sign “Icicle Fall -Easy-”', w: 300, align: 'right' },
-  461: { en: 'Now long ago, there was one they called the Fool.' },
-  487: { en: 'But the interest and fees\nare on you guys' },
+  301: { en: '“Resurrection”', type: SIGN, w: 200, align: 'right' },
+  308: { en: 'Touhou\n  Something\n    Somethingelse', type: BRUSH, align: 'left' },
+  345: { en: 'Divine Spirit “Fantasy Seal”', type: SIGN, w: 300, align: 'right' },
+  378: { en: 'Lactoferrin', type: { font: HEAVY } },
+  380: { en: 'Lactoferrin', type: { font: HEAVY } },
+  384: { en: "Inside Cirno's brain", type: { font: POP } },
+  394: { en: 'Frost Sign “Frost Columns -Lunatic-”', type: SIGN, w: 330, align: 'right' },
+  404: { en: 'Ice Sign “Icicle Fall -Easy-”', type: SIGN, w: 300, align: 'right' },
+  461: { en: 'Now long ago, there was one they called the Fool.', type: SERIF },
+  487: { en: 'But the interest and fees\nare on you guys', type: SIGN },
   503: {
     en: '1. 1P player\n2. Current score\n3. Life\n4. Combo box\n    Hits now / spell points\n5. Charge gauge\n6. Card attack level now\n7. Boss card attack level now\n8. Lives (story mode only)\n9. Idiot',
-    align: 'left',
+    align: 'left', type: { font: POP },
   },
   522: {
     en: [
@@ -133,17 +164,17 @@ const TEXTS: Record<number, Fit> = {
       'active, be positive, go for it, go for it,',
       'even Cirno is giving it her all!!',
     ].join('\n'),
-    align: 'left',
+    align: 'left', type: SHOUT,
   },
   // the math test
-  623: { en: 'Math' },
-  624: { en: 'Skill Test' },
-  625: { en: 'Name' },
-  626: { en: 'Score' },
-  627: { en: '1. Write the right number in each box.' },
-  635: { en: '2. Write the right number in each box.' },
-  685: { en: 'The half-baked eternal night you made...\nI will shatter it all with my power over eternity.' },
-  758: { en: 'My turn\nforever!!' },
+  623: { en: 'Math', type: SERIF },
+  624: { en: 'Skill Test', type: SERIF },
+  625: { en: 'Name', type: SERIF },
+  626: { en: 'Score', type: SERIF },
+  627: { en: '1. Write the right number in each box.', type: SERIF },
+  635: { en: '2. Write the right number in each box.', type: SERIF },
+  685: { en: 'The half-baked eternal night you made...\nI will shatter it all with my power over eternity.', type: PEN },
+  758: { en: 'My turn\nforever!!', type: SHOUT },
   // the end card
   829: { en: 'Touhou Taimayaku Promotional Movie' },
   830: { en: 'Akiha Aizora\nMiYAMO\nMiYAMO\nMiYAMO\nKagi\nConagusuri', align: 'left' },
@@ -158,31 +189,31 @@ const REVEALS: Reveal[] = [
   // the speech bubble: "I know! Morinaga Milk is Glico, right?" (with the marks over a glyph of each name)
   {
     from: 225, to: 327, under: [87], members: [44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66],
-    drop: [54], total: 24, depth: 27, area: [-1742, -1259, 2014, 577], en: 'I know this one!\nMorin•ga Milk is\nGl•co, right?', size: 24,
-    colors: [GREY], align: 'left',
+    drop: [54], total: 24, depth: 27, area: [-1742, -1259, 2014, 577], en: 'I know this one!\nMorin•ga Milk is\nGl•co, right?', size: 27,
+    colors: [GREY], align: 'left', type: PEN,
   },
   {
     from: 328, to: 414, under: [87], members: [44, 45, 46, 47, 48, 60, 66, 72, 73, 74, 75, 76, 77, 78], total: 15, depth: 16,
-    area: [-1742, -1024, 1967, 174], en: "Huh~? It isn't?\nI didn't know that!", size: 24, colors: [GREY], align: 'left',
+    area: [-1742, -1024, 1967, 174], en: "Huh~? It isn't?\nI didn't know that!", size: 27, colors: [GREY], align: 'left', type: PEN,
   },
   {
     from: 419, to: 493, under: [87, 13], members: [93, 94, 95, 96, 97, 98, 99, 100, 101, 102], total: 11, depth: 12,
-    area: [-2862, -359, 2779, 426], en: 'Then what IS it~??', size: 40, colors: [BLACK],
+    area: [-2862, -359, 2779, 426], en: 'Then what IS it~??', size: 40, colors: [BLACK], type: SHOUT,
   },
   // "Whoever says idiot is the idiot, you idiot!!", in big glyphs that come one by one
   {
     from: 2412, to: 2474, under: [], members: [567, 570, 573, 576, 579, 582, 585, 588, 591, 594, 597, 600, 603, 606, 609, 612, 615, 618, 619],
-    total: 19, depth: 172, area: [6235, 1078, 9796, 6597], en: 'Whoever says\n"idiot" is\nthe idiot,\nyou IDIOT!!', size: 38,
-    colors: [BLACK, BLACK, BLACK, RED],
+    total: 19, depth: 172, area: [6100, 1078, 10150, 6597], en: 'Whoever\nsays "idiot"\nis the idiot,\nyou\nIDIOT!!', size: 34,
+    colors: [BLACK, BLACK, BLACK, RED, RED], type: SHOUT, big: { lineScale: [1.15, 1, 1, 1.15, 1.6], lead: 42 }, rest: 1078,
   },
   // "Dawn is right there-" and the cry that cuts it off
   {
     from: 2593, to: 2645, under: [], members: [691, 692, 693, 694, 696, 697, 700, 701], total: 8, depth: 173,
-    area: [919, 5515, 4295, 6009], en: 'Dawn is right', size: 24, colors: [WHITE], align: 'left',
+    area: [919, 5515, 4295, 6009], en: 'Dawn is right', size: 27, colors: [WHITE], align: 'left', type: PEN,
   },
   {
     from: 2605, to: 2645, under: [], members: [703, 704, 705, 706, 707], total: 5, depth: 165,
-    area: [4242, 5381, 6683, 6017], en: 'there-GKH!?', size: 36, colors: [RED], align: 'left',
+    area: [4400, 5381, 6900, 6017], en: 'there-GKH!?', size: 36, colors: [RED], align: 'left', type: BRUSH,
   },
 ];
 
@@ -304,9 +335,19 @@ export default defineMod({
   title: 'English',
   movie: 'chirumiru',
   load: (define, doc) => {
-    const font = define(ROUND);
+    const defined = new Map<Font, Font>();
+    const fonts = (f: Font) => {
+      let d = defined.get(f);
+      if (!d) defined.set(f, d = define(f));
+      return d;
+    };
+    const font = fonts(POP);
     const swaps = new Map<number, number>();
-    for (const [id, fit] of Object.entries(TEXTS)) swaps.set(Number(id), define(english(textOf(doc, Number(id), 'english'), fit, font)).id);
+    for (const [id, fit] of Object.entries(TEXTS)) swaps.set(Number(id), define(english(textOf(doc, Number(id), 'english'), fit, fonts)).id);
+    for (const [id, en] of Object.entries(LYRIC)) {
+      const jp = textOf(doc, Number(id), 'english');
+      swaps.set(Number(id), define(subtitle(en, (jp.bounds.xmin + jp.bounds.xmax) / 40, linesOf(jp)[0]!.y / 20, SUB)).id);
+    }
     // the big red "9.バカ" next to the list of the game screen: heavy letters, as heavy as the glyphs
     const idiot = textOf(doc, IDIOT, 'english'), ib = idiot.bounds;
     swaps.set(IDIOT, define(lettering('9. Idiot', {
@@ -317,7 +358,7 @@ export default defineMod({
     swaps.set(STRONGEST, define(lettering('THE\nSTRONGEST', {
       font: HEAVY, size: 110, width: 470, face: [255, 255, 255, 255], lineScale: [0.6, 1],
     })).id);
-    // the ranking board: the shape without its glyphs, then the English rows of each colour, made bold with a glow
+    // the ranking board: the shape without its glyphs, then the English rows of each colour, in the heavy round letters of the signs
     const rows = (k0: number, color: Rgba) => merge(RANKS.flatMap((en, k) => {
       if (k % 2 !== k0) return [];
       const y = -350 + 90 * k, size = Math.min(24, (24 * 432) / textWidth(en, font, 24));
@@ -325,10 +366,10 @@ export default defineMod({
     }));
     const compose = composer(define, new Map([[RANKING, children([
       kid(define(subset(shapeOf(doc, RANKING, 'english'), (k) => k > 1)).id, 1),
-      kid(define(rows(0, PINK)).id, 2, { filters: [glow(PINK, 1.5, 3)] }),
-      kid(define(rows(1, PURPLE)).id, 3, { filters: [glow(PURPLE, 1.5, 3)] }),
+      kid(define(rows(0, PINK)).id, 2),
+      kid(define(rows(1, PURPLE)).id, 3),
     ])]]));
-    const { cap } = metrics(font);
+    const mincho = fonts(MINCHO), { cap } = metrics(mincho);
     const art = new Map<number, Map<number, Instance>>();
     for (const w of BIG_WORDS) {
       const word = lettering(w.en, { ...BIG_STYLE, size: w.size, width: w.width });
@@ -393,7 +434,7 @@ export default defineMod({
           });
           kids.push(kid(define(shape).id, 3 + k));
         } else {
-          const t = row([{ s: l.en, size: l.size, color: l.color }], font, (tx / 20) + l.at[0], (ty / 20) + l.at[1] + (cap * l.size) / 2, 'center', l.width);
+          const t = row([{ s: l.en, size: l.size, color: l.color }], mincho, (tx / 20) + l.at[0], (ty / 20) + l.at[1] + (cap * l.size) / 2, 'center', l.width);
           kids.push(kid(define(t).id, 3 + k, l.edge ? { filters: [glow(l.edge, 3, 16)] } : {}));
         }
       });
@@ -402,9 +443,20 @@ export default defineMod({
     const drawn = composer(define, art);
     const reveals: Ready[] = REVEALS.map((r) => {
       const [x0, y0, x1, y1] = r.area;
-      const { t, lines } = layout(r.en, font, { xmin: x0, ymin: y0, xmax: x1, ymax: y1 }, r.size, r.align ?? 'center', r.colors, null);
-      const steps = revealSteps(t, lines, r.total).map((s) => object({ char: define(s).id, depth: r.depth }));
-      return { r, members: new Set(r.members), all: new Set([...r.members, ...(r.drop ?? [])]), steps };
+      const ready = { r, members: new Set(r.members), all: new Set([...r.members, ...(r.drop ?? [])]) };
+      if (r.big) {
+        // the line of each letter gives its colour; the letters come one by one, all at the places of the whole text
+        const line = r.en.split('\n').flatMap((l, k) => Array.from(l.replaceAll(' ', ''), () => k));
+        const letters = letterShapes(r.en, {
+          ...r.type, ...r.big, size: r.size, width: (x1 - x0) / 20, x: (x0 + x1) / 40, y: (y0 + y1) / 40, face: r.colors[0]!, faceOf: (i) => r.colors[line[i]!]!,
+        });
+        const steps = Array.from({ length: r.total }, (_, k) =>
+          object({ char: define(joinShapes(letters.slice(0, Math.ceil(((k + 1) / r.total) * letters.length)))).id, depth: r.depth }));
+        return { ...ready, steps };
+      }
+      const { t, lines } = layout(r.en, fonts(r.type.font), { xmin: x0, ymin: y0, xmax: x1, ymax: y1 }, r.size, r.align ?? 'center', r.colors, null);
+      const steps = revealSteps(t, lines, r.total).map((s) => object({ char: define(typed(s, r.type)).id, depth: r.depth }));
+      return { ...ready, steps };
     });
     return (tick, f) => {
       f.swap(swaps);
@@ -412,7 +464,13 @@ export default defineMod({
       drawn(f);
       if (tick >= UNDER_DONE.from && tick <= UNDER_DONE.to) f.remove({ char: UNDER_DONE.chars });
       // the English text fades and glows as the glyphs do
-      for (const { r, members, all, steps } of reveals) if (tick >= r.from && tick <= r.to) reveal(f, r.under, members, all, steps, true);
+      for (const { r, members, all, steps } of reveals) {
+        if (tick < r.from || tick > r.to) continue;
+        const path = [...r.under, r.depth], glyph = r.rest === undefined ? undefined : f.at(path);
+        const shake = glyph && members.has(glyph.char) ? glyph.matrix.ty - r.rest! : 0;
+        reveal(f, r.under, members, all, steps, true);
+        if (shake) f.edit({ path }, (c) => { c.matrix = { ...c.matrix, ty: c.matrix.ty + shake }; });
+      }
     };
   },
 });
