@@ -1,7 +1,9 @@
 // Chirumiru in 16:9. The mod extends the picture; it never crops or zooms. The movie draws its picture in a 16:9 band
-// of the 4:3 stage (y 48..336 px) between black bars; the lower bar holds the lyric line. Most figures stand on the
-// bottom of the band or are cut there. So the mod shows 683 x 384 px: the stage width and 85 px more on each side, and
-// the band with 96 px more above it. All of the band shows; the bottom of the band is the bottom of the picture.
+// of the 4:3 stage (y 48..336 px) between black bars; the lower bar holds the lyric line. The mod shows more than the
+// band, and all of the band shows in each shot. The movie composes a shot in the band, so the picture goes past the
+// band above and below by the same amount where the movie has art there (683 x 384 px, the whole stage height). Many
+// figures end in a straight cut just under the band: those shots show the stage from its top to 338 px. Where the art
+// stops at the band, all of the extra room is above it. `FRAMES` holds the box of each shot.
 // - The bars and the black frame round the stage go.
 // - Background shapes that reach the edges of the band grow to the edges of the picture: a shape that reaches both
 //   edges of an axis maps onto the picture on that axis, a shape that reaches one edge grows from its other end.
@@ -28,6 +30,47 @@ const CARD: Box = { x: -1707, y: 0, width: 13654, height: 7680 };
 /** The renderers clip to both boxes. */
 const CLIP: Box = { x: -1707, y: -960, width: 13654, height: 8640 };
 const END_CARD = 3681;
+/** The stage from its top to 338 px, 16:9: for figures that end in a straight cut a few px under the band. */
+const BUST: Box = { x: -896, y: 0, width: 12032, height: 6768 };
+/** The shots that do not show `PICTURE`. The movie composes each shot in the band, so a box that goes past the band only
+ *  above it puts the figures too low. Under the band the movie has more art than it shows: the figures, grounds and
+ *  scenery of many shots go on down to the bottom of the stage. These shots show `CARD`, whose middle is the middle of
+ *  the band. Where the art ends sooner, the box ends there. Each box holds the whole band. Where a shot wipes into the
+ *  next one, both show the same box, or the box goes over to the new one in `over` ticks. */
+const FRAMES: readonly { from: number; to: number; box: Box; over?: number }[] = [
+  { from: 60, to: 95, box: CARD }, // Cirno with ENERGY
+  { from: 215, to: 493, box: BUST, over: 12 }, // Cirno and the 9s
+  { from: 815, to: 1433, box: BUST }, // the chorus, the fan of Yuyuko, Sakuya with her knife
+  { from: 1434, to: 1455, box: { ...PICTURE, y: -600 } }, // the legs of Sakuya, down to her shoes
+  { from: 1479, to: 1532, box: BUST }, // the roses
+  { from: 1554, to: 1613, box: CARD }, // Reimu and Cirno over the lake
+  { from: 1614, to: 1731, box: BUST }, // Patchouli, the brain of Cirno, Cirno with her card, the lake
+  { from: 1824, to: 1851, box: CARD }, // Cirno among the 9s
+  { from: 1914, to: 1933, box: CARD }, // done
+  { from: 1934, to: 2032, box: BUST }, // the old picture, the curtain, the room
+  { from: 2074, to: 2093, box: CARD }, // the shopping host
+  // the rankings, the page of the game screen, Utsuho, Cirno in the spotlight, her face
+  { from: 2094, to: 2474, box: BUST },
+  { from: 2475, to: 2510, box: CARD }, // the test paper
+  { from: 2511, to: 2731, box: BUST }, // Cirno with horns, the night with the fence, the sunrise
+  { from: 2800, to: 2811, box: CARD }, // the face of Cirno
+  { from: 2856, to: 2891, box: CARD }, // Cirno with ENERGY
+  { from: 2936, to: 2972, box: CARD }, // Marisa, Cirno and Rinnosuke
+  { from: 2973, to: 3530, box: BUST }, // the chorus, Yuuka
+  { from: 3552, to: 3612, box: BUST }, // Sakuya and Cirno, the slap
+  { from: 3636, to: 3680, box: CARD }, // all of them
+  { from: END_CARD, to: Infinity, box: CARD },
+];
+/** The box that tick `tick` shows. */
+export function boxAt(tick: number): Box {
+  const f = FRAMES.find((o) => tick >= o.from && tick <= o.to);
+  if (!f) return PICTURE;
+  const t = f.over ? (tick - f.from + 1) / f.over : 1;
+  if (t >= 1) return f.box;
+  const a = boxAt(f.from - 1), b = f.box, e = t * t * (3 - 2 * t);
+  const mix = (k: keyof Box) => a[k] + (b[k] - a[k]) * e;
+  return { x: mix('x'), y: mix('y'), width: mix('width'), height: mix('height') };
+}
 /** The characters of the black bars and of the black frame round the stage. */
 const BARS = new Set([3, 7, 8]);
 /** The picture band of the movie (twips) less 6 px: a shape that passes an edge of it reaches that edge of the band. */
@@ -37,6 +80,7 @@ const BAND: Rect = { xmin: TOL, xmax: 10240 - TOL, ymin: 960 + TOL, ymax: 6720 -
 const FAR = 200000;
 /** How far (twips) a shape grows past the edges of the picture. */
 const OVER = 200;
+const STAGE_W = 10240;
 const BAND_TOP = 960;
 const BAND_HEIGHT = 5760;
 /** A text whose top is below this line (twips) is in the lower bar. */
@@ -44,7 +88,13 @@ const BAR_TOP = 6600;
 /** How far the texts of the lower bar move up (twips): into the bottom of the picture, or to its top. */
 const LIFT = 880;
 const LIFT_TOP = 7600;
-const OUTLINE: Filter[] = [glow([0, 0, 0, 255], 4, 10)];
+/** The outline of a text drawn `k` times as large. */
+const outlines = new Map<number, Filter[]>();
+const outline = (k: number): Filter[] => {
+  let o = outlines.get(k);
+  if (!o) outlines.set(k, o = [glow([0, 0, 0, 255], 4 * k, 10)]);
+  return o;
+};
 /** A shape with more contours is art (words, figures, objects): it never grows, unless a set below names it. */
 const PLAIN = 4;
 /** Walls of words that pass both side edges of the band but end inside the picture (the camera cut them at the stage
@@ -56,8 +106,9 @@ const GROUNDS = new Set([234, 293, 430, 489, 730]);
 /** Art that may stretch like a plain box: a curtain (its folds hang down, a wider or longer fold looks the same), the
  *  blast of ice that fills the picture at 120 s. */
 const STRETCH = new Set([465, 801, 802]);
-/** Plain shapes that never grow: the screen of the television (it spans the band, but the bezel round it shows). */
-const KEEP = new Set([472]);
+/** Plain shapes that never grow: the screen of the television (it spans the band, but the bezel round it shows), the red ring
+ *  that turns round Reimu at 52 s. */
+const KEEP = new Set([334, 472]);
 /** Bursts of rays from a centre and the room with the sliding doors: on each axis they grow about their centre to cover
  *  the picture on the sides where they pass the edges of the band (rays stay rays). */
 const BURSTS = new Set([107, 108, 109, 110, 470]);
@@ -85,7 +136,7 @@ const SWEEPS = new Map([[126, 1.35]]);
 const BANNERS = new Set([302, 346, 395, 405]);
 /** The shots that the movie centres in the band, with nothing cut at its bottom edge (titles, words, a can, a menu).
  *  The picture shows more above the band than below it, so the objects of these shots (root depths `lo`..`hi`) move
- *  up by `CENTRE` after they grow. Then they are centred in the picture. Boxes of one colour that fill the band
+ *  up by `centre` after they grow. Then they are centred in the picture. Boxes of one colour that fill the band
  *  (`BOXES`) stay: they cover the picture. */
 const CENTRED: readonly { from: number; to: number; depths: readonly [number, number] }[] = [
   // the wall of CHIRUMIRU CIRNO with the arm of Cirno, then with the can
@@ -113,18 +164,18 @@ const CENTRED: readonly { from: number; to: number; depths: readonly [number, nu
   { from: 3613, to: 3635, depths: [127, 149] },
 ];
 const BOXES = new Set([1, 427]);
-/** Words in the middle of the band, over a ground that covers the picture: only the words move up by `CENTRE` ("FIGHT!!"
+/** Words in the middle of the band, over a ground that covers the picture: only the words move up by `centre` ("FIGHT!!"
  *  over the roses, "THE END" on the curtain). */
 const WORDS: readonly { from: number; to: number; path: number[] }[] = [
   { from: 1522, to: 1532, path: [188] },
   { from: 1973, to: 2012, path: [130, 2] },
 ];
-const CENTRE = BAND_TOP + BAND_HEIGHT / 2 - (PICTURE.y + PICTURE.height / 2);
 /** The night behind the fan of Yuyuko (shape 234, at depth 3 of sprite 185): it comes up from below and zooms out
  *  (44.2..45.4 s), and its top stops at y 41 px, inside the picture. For the whole shot it grows evenly about the
  *  middle of its bottom edge, and its top goes from where the movie has it (`top0`, 132 px) to `top1` above the
- *  picture as the top of the movie goes to `end` (41 px). It is also always as wide as the picture. Twips. */
-const RISE = { from: 1326, to: 1410, path: [185, 3], char: 234, top0: 2640, end: 820, top1: PICTURE.y - 300 };
+ *  picture as the top of the movie goes to `end` (41 px). It is also always as wide as the picture. Its clouds end a
+ *  little above its bottom, inside the picture: they go down to the bottom (`clouds`, twips of the shape). Twips. */
+const RISE = { from: 1326, to: 1410, path: [185, 3], char: 234, top0: 2640, end: 820, top1: PICTURE.y - 300, clouds: [2920, 3000] as Move };
 /** The root depth of the note under the picture ("this work is fiction"), and the ticks when the original shows it
  *  (later pictures cover it). */
 const NOTE = 123;
@@ -288,6 +339,20 @@ const FISTS: readonly { char: number; light: number; shade: number; line: number
   { char: 742, ...WAVE, hands: WAVE.hands as Hand[] },
 ];
 
+/** The five who jump up one after the other (LVUP, 36.3..37.7 s and 108.2..109.6 s): each comes in at the right, and the
+ *  row moves left, until its first figure is past the left edge of the stage. The box of the shot has room for all five:
+ *  as the first figure (root depth `first`) goes from `x0` to `x1` (twips), the row (root depths `depths`) moves back
+ *  by up to `dx`, so it ends in the middle. */
+const ROW = { x0: 5080, x1: -1500, dx: 1820 };
+const ROWS: readonly { from: number; to: number; first: number; depths: readonly [number, number] }[] = [
+  { from: 1087, to: 1132, first: 196, depths: [127, 196] },
+  { from: 3245, to: 3293, first: 197, depths: [128, 197] },
+];
+
+/** The fence at night (86.4..88.2 s: shape 699, and the box 698 that wipes it in) stops 5 px from the stage edges: both
+ *  are `k` times as wide about the middle of the stage. */
+const FENCE = { from: 2557, to: 2645, chars: new Set([698, 699]), k: 1.24 };
+
 /** The step (twips) between the copies of the wall of words at 76 s: its width and a space. */
 const WALL_STEP = 10400;
 
@@ -303,7 +368,7 @@ const SHOTS: readonly Shot[] = [
   { from: 197, to: 214, scale: SUNBURST, copies: RING_COPIES },
   { from: 215, to: 493, copies: RING_COPIES },
   // the old picture with the told tale: the box of the tale stays at the right edge of the picture
-  { from: 1934, to: 1983, push: { chars: new Set([459, 463]), dx: () => 1700 } },
+  { from: 1934, to: 1983, push: { chars: new Set([459, 463]), dx: () => BUST.x + BUST.width - STAGE_W } },
   // Cirno in the spotlight, Marisa and Reimu (58.4 s): with the whole of Reimu (art.ts) the group is wider at the right, so
   // the shot moves left and stays in the middle of the picture
   { from: 1752, to: 1772, shift: { depths: [126, 154], dx: -1410 } },
@@ -326,11 +391,12 @@ const SHOTS: readonly Shot[] = [
   { from: 2475, to: 2510, fill: { depth: 124.5, color: [173, 124, 61, 255] } },
   // the doctor flies out to the right and stays just outside the stage; the frame at the left of her shape stays
   { from: 2133, to: 2158, part: { char: 494, keep: (b) => b.xmax < 1000 } },
-  // the page of the game screen with its numbered list at the bottom of the picture: the white page grows to the sides.
+  // the page of the game screen with its numbered list at the bottom of the picture: the white page and the green frame
+  // of the two boards grow to the sides, and the frame goes on above the boards.
   // At its end the wall of words behind Utsuho wipes in over it, with its copies
   {
     from: 2159, to: 2251, lyricTop: true, copies: [-WALL_STEP, WALL_STEP].map((dx) => ({ depth: 135, char: 523, dx, dy: 0 })),
-    edges: { char: 501, x: [[-5120, -8000], [5120, 8000]], y: [], paths: new Set([0]) },
+    edges: { char: 501, x: [[-5120, -8000], [5120, 8000]], y: [[-3840, -6000]], paths: new Set([0, 9]) },
   },
   // lines of dialogue at the bottom of the picture, on a dark box that stops 7 px from the stage edges: the box goes
   // to the edges of the picture
@@ -439,7 +505,7 @@ export default defineMod({
   movie: 'chirumiru',
   stage: PICTURE,
   clip: CLIP,
-  view: (tick) => (tick >= END_CARD ? CARD : PICTURE),
+  view: boxAt,
   load: (define, doc) => {
     const local = (c: Instance): Rect | null => {
       const ch = doc.characters[c.char];
@@ -580,6 +646,7 @@ export default defineMod({
     const fills = new Map(SHOTS.flatMap((s) => (s.fill ? [[s, object({ char: define(solid([rect(whole)], s.fill.color)).id, depth: s.fill.depth })]] : [])));
     /** The shapes that the mod draws longer or larger in all ticks. */
     const swaps = new Map([[ARROWS.char, define(longArrows(shapeOf(doc, ARROWS.char, 'chirumiru wide'), ARROWS.path, ARROWS.k)).id]]);
+    const riseClouds = define(moveEdges(shapeOf(doc, RISE.char, 'chirumiru wide'), [], [RISE.clouds], new Set([2]))).id;
     const t = LOGO_TAIL;
     const logo = shapeOf(doc, t.char, 'chirumiru wide');
     const tailBox = { xmin: t.x0 * 20, xmax: t.x1 * 20, ymin: -t.half * 20, ymax: t.half * 20 };
@@ -677,6 +744,9 @@ export default defineMod({
     const depths: number[] = [];
     return (tick, f) => {
       f.swap(swaps);
+      const shown = boxAt(tick);
+      /** How far the objects of a centred shot move up. */
+      const centre = BAND_TOP + BAND_HEIGHT / 2 - (shown.y + shown.height / 2);
       const shot = SHOTS.find((s) => tick >= s.from && tick <= s.to);
       // the bars go (the black box 3 is also a black screen: it goes only as a bar)
       for (const c of f.root.children.values()) {
@@ -697,7 +767,7 @@ export default defineMod({
         else {
           const b = noteText.bounds;
           f.edit({ path: [NOTE] }, (c) => {
-            c.matrix = { ...c.matrix, tx: PICTURE.x + NOTE_INSET * 20 - b.xmin, ty: PICTURE.y + PICTURE.height - NOTE_INSET * 20 - b.ymax };
+            c.matrix = { ...c.matrix, tx: shown.x + NOTE_INSET * 20 - b.xmin, ty: shown.y + shown.height - NOTE_INSET * 20 - b.ymax };
             c.filters = THIN;
           });
         }
@@ -707,11 +777,13 @@ export default defineMod({
         const ch = doc.characters[c.char];
         if (c.depth !== NOTE && ch?.kind === 'text' && c.visible && box(c.matrix, ch.bounds).ymin > BAR_TOP) depths.push(c.depth);
       }
-      const lift = shot?.lyricTop ? LIFT_TOP : LIFT;
+      // (they have the same size and place on the screen in every box)
+      const lift = shot?.lyricTop ? LIFT_TOP : LIFT, k = shown.width / PICTURE.width;
+      const place: Matrix = { a: k, b: 0, c: 0, d: k, tx: shown.x - PICTURE.x * k, ty: shown.y - (PICTURE.y + lift) * k };
       for (const d of depths) {
         f.edit({ path: [d] }, (c) => {
-          c.matrix = { ...c.matrix, ty: c.matrix.ty - lift };
-          c.filters = OUTLINE;
+          c.matrix = mul(place, c.matrix);
+          c.filters = outline(k);
         });
       }
       depths.length = 0;
@@ -746,13 +818,24 @@ export default defineMod({
       }
       for (const [char, k] of SWEEPS) f.edit({ char }, (c) => { c.matrix = { ...c.matrix, a: c.matrix.a * k, b: c.matrix.b * k }; });
       f.edit({ under: [], char: BANNERS }, (c) => {
-        c.matrix = { ...c.matrix, tx: c.matrix.tx + (PICTURE.x + PICTURE.width - 10240), ty: PICTURE.y + (c.matrix.ty - BAND_TOP) * PICTURE.height / BAND_HEIGHT };
+        c.matrix = { ...c.matrix, tx: c.matrix.tx + (shown.x + shown.width - 10240), ty: shown.y + (c.matrix.ty - BAND_TOP) * shown.height / BAND_HEIGHT };
       });
       if (shot?.shift) {
         const { depths: [lo, hi], dx } = shot.shift;
         for (const c of [...f.root.children.values()]) {
           if (c.depth >= lo && c.depth <= hi) f.edit({ path: [c.depth] }, (o) => { o.matrix = { ...o.matrix, tx: o.matrix.tx + dx }; });
         }
+      }
+      const row = ROWS.find((o) => tick >= o.from && tick <= o.to), first = row && f.at([row.first]);
+      if (row && first) {
+        const dx = ROW.dx * Math.min(1, Math.max(0, (first.matrix.tx - ROW.x0) / (ROW.x1 - ROW.x0)));
+        for (const c of f.root.children.values()) if (c.depth >= row.depths[0] && c.depth <= row.depths[1]) depths.push(c.depth);
+        for (const d of depths) f.edit({ path: [d] }, (c) => { c.matrix = { ...c.matrix, tx: c.matrix.tx + dx }; });
+        depths.length = 0;
+      }
+      if (tick >= FENCE.from && tick <= FENCE.to) {
+        const { chars, k } = FENCE, mid = STAGE_W / 2;
+        f.edit({ under: [], char: chars }, (c) => { c.matrix = mul({ a: k, b: 0, c: 0, d: 1, tx: mid * (1 - k), ty: 0 }, c.matrix); });
       }
       if (shot?.push) {
         const dx = shot.push.dx(tick);
@@ -771,7 +854,7 @@ export default defineMod({
         ? { parent: riseParent.matrix, matrix: riseNight.matrix, night: riseShape } : undefined;
       grown.length = 0;
       shut.length = 0;
-      find(f.root, IDENTITY, [], tick >= END_CARD ? CARD : PICTURE);
+      find(f.root, IDENTITY, [], shown);
       for (const path of shut) f.edit({ path }, (c) => { c.matrix = { ...c.matrix, ty: c.matrix.ty + FAR }; });
       for (const g of grown) f.edit({ path: g.path }, (c) => { c.matrix = g.matrix; });
       const centred = CENTRED.find((c) => tick >= c.from && tick <= c.to);
@@ -779,17 +862,17 @@ export default defineMod({
         const [lo, hi] = centred.depths;
         for (const c of f.root.children.values()) if (c.depth >= lo && c.depth <= hi && !BOXES.has(c.char)) depths.push(c.depth);
         // an object under a 3D tween draws through its homography: it moves up too
-        const up = { ...IDENTITY, ty: -CENTRE };
+        const up = { ...IDENTITY, ty: -centre };
         for (const d of depths) {
           f.edit({ path: [d] }, (c) => {
-            c.matrix = { ...c.matrix, ty: c.matrix.ty - CENTRE };
+            c.matrix = { ...c.matrix, ty: c.matrix.ty - centre };
             if (c.persp) c.persp = homMul(up, c.persp);
           });
         }
         depths.length = 0;
       }
       for (const w of WORDS) {
-        if (tick >= w.from && tick <= w.to) f.edit({ path: w.path }, (c) => { c.matrix = { ...c.matrix, ty: c.matrix.ty - CENTRE }; });
+        if (tick >= w.from && tick <= w.to) f.edit({ path: w.path }, (c) => { c.matrix = { ...c.matrix, ty: c.matrix.ty - centre }; });
       }
       if (rise) {
         const { parent, matrix: m, night } = rise, r = night.bounds, b = box(mul(parent, m), r);
@@ -799,6 +882,7 @@ export default defineMod({
         const s = Math.max(1, (mid - PICTURE.x) / half, (PICTURE.x + PICTURE.width - mid) / half, (b.ymax - top) / (b.ymax - b.ymin));
         const k = 1 - s, px = (r.xmin + r.xmax) / 2, py = r.ymax;
         f.edit({ path: RISE.path }, (c) => {
+          c.char = riseClouds;
           c.matrix = { a: m.a * s, b: m.b * s, c: m.c * s, d: m.d * s, tx: m.tx + (m.a * px + m.c * py) * k, ty: m.ty + (m.b * px + m.d * py) * k };
         });
       }

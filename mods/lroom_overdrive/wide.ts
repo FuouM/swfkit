@@ -21,9 +21,11 @@ import { sideArt } from './art';
 const WIDE: Box = { x: -1600, y: 0, width: 12800, height: 7200 };
 /** The frame that covers what is outside the stage. */
 const FRAME = 25;
-/** The stretch of a background: x about the centre of the stage, 480 px to 640 px. */
+/** The stretch of a band: x about the centre of the stage, 480 px to 640 px. */
 const K = 4 / 3;
-const STRETCH_M = { a: K, b: 0, c: 0, d: 1, tx: 4800 * (1 - K), ty: 0 };
+/** The stretch of a background: a little more than `K`, because some backgrounds stop a part of a px inside the stage. */
+const BACK_K = 1.345;
+const STRETCH_M = { a: BACK_K, b: 0, c: 0, d: 1, tx: 4800 * (1 - BACK_K), ty: 0 };
 
 /** The backgrounds that stretch, by character id. */
 const STRETCH = new Set([
