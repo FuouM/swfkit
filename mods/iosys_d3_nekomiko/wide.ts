@@ -1,21 +1,22 @@
 // Neko Miko Reimu in 16:9. The stage is 480 x 350 px; the mod shows the full height in a 16:9 box (622 x 350 px)
 // centred on the stage, and fills the new side areas on every shot. The movie covers what is outside the stage with a
 // black frame (root depth 297): the mod removes it. Most backgrounds are drawn as far as the stage edges and end there
-// in a straight vertical edge: the mod draws them wider. Of each such shape it keeps a copy whose points on that edge
-// go far out (`warp`), so the colours and the gradients at the edge go on to the edge of the box. An object gets the
+// in a straight vertical edge: the mod draws them wider. Of each such shape it keeps a copy whose lines and colours go
+// on past that edge in their own directions (edges.ts `extendEdge`), to the edge of the box. An object gets the
 // wide copy while that edge is outside the stage, so art that moves in from the side keeps its leading edge. Rows of
 // copies (the circles of the wipes, the row of Reimus in the band) get more copies at their own period (`ROWS`).
-// Shots whose art a warp cannot go on with get shapes of their own (`load`).
+// Shots whose art cannot go on so get shapes of their own (art.ts), or show more of one side (`SHOCK`).
 import type { Matrix, Rect, Shape, SwfDoc } from '../../src/format/doc';
 import { IDENTITY } from '../../src/format/reader';
 import { box, mul } from '../../src/geom';
 import { defineMod, object, type Box } from '../../src/mod';
 import type { Instance } from '../../src/play';
-import { mapPath, mapShape, pathBox, shapeOf, subpaths, subset, widen, type Move } from '../kit';
+import { mapPath, mapShape, pathBox, rect, shapeOf, subpaths, widen, type Move } from '../kit';
 import {
-  closeupSkyBg, extendDangoReimu, extendMarisa, extendOkuuPanel, extendSeaClouds, extendSeaWaves,
-  extendShrineBushes, extendVerandaBubble, extendVerandaLight, extendVerandaRoom,
+  extendBubbleMask, extendBubbleRim, extendDangoReimu, extendHills, extendMarisa, extendSea, extendShrine,
+  extendVeranda, extendVerandaLight, extendYeah,
 } from './art';
+import { extendEdge, fillGrid } from './edges';
 
 /** The 16:9 box around the stage height. */
 const FULL: Box = { x: -1422, y: 0, width: 12444, height: 7000 };
@@ -24,8 +25,8 @@ const STAGE_W = 9600;
 /** The black frame over all of the movie, at this root depth, that covers what is outside the stage. */
 const FRAME = 297;
 
-/** How far (twips, in the space of the shape) the points of a cut edge go out. */
-const OUT = 60000;
+/** How far (twips, in the space of the shape) the art goes on past a cut edge. */
+const OUT = 20000;
 
 /** Scale by `k` about the point (`cx`, `cy`). */
 function about(cx: number, cy: number, k: number): Move {
@@ -52,9 +53,10 @@ function noGuides(s: Shape): Shape {
   };
 }
 
-/** The points of `s` with an x at most `x0` (left) or at least `x1` (right) moved out by `OUT`. */
-function warp(s: Shape, left: boolean, right: boolean, x0: number, x1: number): Shape {
-  return mapShape(s, (x, y) => [left && x <= x0 ? x - OUT : right && x >= x1 ? x + OUT : x, y]);
+/** Shape `s` whose art goes on past its cut edges: past `x0` at the left, past `x1` at the right. */
+function wider(s: Shape, left: number | null, right: number | null): Shape {
+  const l = left === null ? s : extendEdge(s, -1, left, OUT);
+  return right === null ? l : extendEdge(l, 1, right, OUT);
 }
 
 /** The patterned panels: the ground (path 0), its border and the pattern (the last path: a box with the figures of
@@ -117,7 +119,7 @@ function cutEdges(s: Shape): { x0: number | null; x1: number | null } {
 interface Wide { lo: number | null; hi: number | null; both: number | null; x0: number | null; x1: number | null }
 
 /** Shapes that are never drawn wider: sliding doors (553) and shapes with custom wide art extensions. */
-const NO_WARP = new Set([553, 51, 187, 307, 308, 316, 321, 328, 329, 555]);
+const NO_WARP = new Set([553, 51, 187, 188, 275, 306, 307, 308, 316, 321, 328, 329, 385, 555]);
 /** Cut edges (x of the left and the right edge, twips) that `cutEdges` does not find: the ends of the thin black bars
  *  of the panels of the band of Reimus (485), the outer edge of the sliding door at the right of the room at 96 s
  *  (541: the inner edge of the door is a vertical line too). */
@@ -146,7 +148,7 @@ const FORCES: Force[] = [
   { from: 2880, to: 3030, side: 'hi', chars: new Set([541]) },
 ];
 
-/** Shots whose layers (characters `chars`) end inside the box in art that a warp cannot go on with: the mod draws them
+/** Shots whose layers (characters `chars`) end inside the box in art that cannot go on so: the mod draws them
  *  `k` times as wide about their own centre. */
 interface Stretch { from: number; to: number; k: number; chars: ReadonlySet<number> }
 
@@ -192,8 +194,8 @@ const AKI_EDGE = 3600, AKI_OUT = 8000;
 const SUN: readonly [number, number] = [-2470, -1876], RAY_SHADOW: readonly [number, number] = [158, 90], RAY_K = 2.25;
 
 /** The bath (71 s): a turned panel with a dark gradient and a fog at its foot (path 23). Its corners come into the box:
- *  the gradient grows about the centre of the panel, the fog grows to the sides. */
-const BATH = { from: 2126, to: 2135, char: 373, fog: 23, centre: [-936, -84] as const, k: 1.5, fogOut: 3000 };
+ *  the gradient grows about the centre of the panel, the fog grows to the sides and down. */
+const BATH = { from: 2126, to: 2135, char: 373, fog: 23, centre: [-936, -84] as const, k: 1.5, fogOut: 3000, fogDown: 1500 };
 /** The pink panel (71.5 s, character 376) and the black bar at its foot (368): their slanted right edge comes into the
  *  box. Points right of x 1900 twips move out. */
 const PINK = { from: 2136, to: 2147, chars: [376, 368], edge: 1900, out: 6000 };
@@ -201,9 +203,8 @@ const PINK = { from: 2136, to: 2147, chars: [376, 368], edge: 1900, out: 6000 };
  *  ground goes out, and copies of the dots 6 grid steps to each side fill it. Cut dots at the ends of the rows go. */
 const DOTS = { from: 2148, to: 2159, char: 379, shift: 7560, full: 164, near: 120 };
 /** The shot of "YEAH!!" (71.6 s, Reimu is shape 385). The figure ends in a vertical cut 38 px left of the stage: the view
- *  is a little closer there, with its right edge in place. Right of x 4380 twips the art has a vertical stroke and the
- *  ends of some strokes past the cut of the old frame: these strokes go, and the red at the foot goes on to the right. */
-const YEAH = { from: 2148, to: 2159, char: 385, x0: -600, cut: 4380, out: 3000 };
+ *  is a little closer there, with its right edge in place. */
+const YEAH = { from: 2148, to: 2159, char: 385, x0: -600 };
 const YEAH_W = FULL.x + FULL.width - YEAH.x0, YEAH_H = (YEAH_W * FULL.height) / FULL.width;
 const YEAH_VIEW: Box = { x: YEAH.x0, y: (FULL.height - YEAH_H) / 2, width: YEAH_W, height: YEAH_H };
 /** The flowers behind the row of Reimus (shape 44, masked by 43): drawn 1.25 times as large about the centre of their
@@ -211,9 +212,23 @@ const YEAH_VIEW: Box = { x: YEAH.x0, y: (FULL.height - YEAH_H) / 2, width: YEAH_
 const FLOWERS = { char: 44, k: 1.25, x: 220, y: 30 };
 /** The dots behind Reimu and the dango (105 s, shape 549): 1.12 times as large about their top left corner. */
 const HALFTONE = { from: 3147, to: 3250, char: 549, k: 1.12, x: -6385, y: -3220 };
-/** The sky of the shrine and the title (24..40 s, shape 187): its gradient (fill 0) on a large area under it. The
+/** The sky of the shrine and the title (24..40 s, shape 187): its gradient on a large area under it. The
  *  bottom of the area is the line of the foot of the sky. */
-const SKY = { from: 700, to: 1216, char: 187 };
+const HILLS = 187, SHRINE = 188;
+const SKY = { from: 700, to: 1216, char: HILLS };
+/** The close-up of Reimu before the shrine (28.7..30.5 s): the movie shows no hills there, because the shrine covers
+ *  the stage. The hills come in at tick 916 with the matrix `at` and go down by `fall` twips a tick: the mod shows
+ *  them before that tick at the place where this motion has them. */
+const CLOSEUP = { from: 862, to: 915, at: { a: 0.99, b: 0.1263, c: -0.1263, d: 0.99, tx: 5812, ty: 3537 }, fall: 28.5 };
+
+/** The shot of the money offering (42 s, shape 275): a green ground (path 0) with a slanted grid of dots (path 1). The
+ *  ground grows by `out` twips to each side, and more dots of the grid fill it. */
+const OFFERING = { char: 275, out: 1200, reach: 560, full: 125 };
+
+/** The shock of Marisa (42.6..43.9 s): the movie cut her face at the left edge of the stage, and Reimu, whole in the
+ *  art, stands half outside at the right. The box shows the stage from its left edge and more of the right. The move
+ *  of the box goes with the fast zoom of the movie into the shot (`from`..`full`). */
+const SHOCK = { from: 1272, full: 1278, to: 1316 };
 
 /** The stripes that slide in from both sides (60 s, shape 200). Each stripe moves across so that its leading edge is
  *  as far from the centre of the box, in shares of the half width of the box, as in the stage: the stripes close the
@@ -241,12 +256,30 @@ function dotted(s: Shape): Shape {
   return { ...ground, paths: ground.paths.map((p, k) => (k === 1 ? { ...p, path: [...dots, ...copies].flat() } : p)) };
 }
 
+/** The ground of the money offering with more ground and dots around it. */
+function offering(s: Shape): Shape {
+  const g = pathBox(s.paths[0]!.path), o = OFFERING.out;
+  const area: Rect = { xmin: g.xmin - o, xmax: g.xmax + o, ymin: g.ymin - o, ymax: g.ymax + o };
+  // the grid also takes the place of the dots that the edge of the ground cut
+  const dots = subpaths(s.paths[1]!.path).filter((c) => { const b = pathBox(c); return Math.min(b.xmax - b.xmin, b.ymax - b.ymin) >= OFFERING.full; });
+  return {
+    ...s, bounds: area,
+    paths: [{ ...s.paths[0]!, path: rect(area) }, { ...s.paths[1]!, path: [...dots, ...fillGrid(dots, area, OFFERING.reach)].flat() }],
+  };
+}
+
 export default defineMod({
   id: 'wide',
   title: '16:9',
   movie: 'iosys_d3_nekomiko',
   stage: FULL,
-  view: (tick) => (tick >= YEAH.from && tick <= YEAH.to ? YEAH_VIEW : FULL),
+  clip: { ...FULL, width: FULL.width - FULL.x },
+  view: (tick) => {
+    if (tick >= YEAH.from && tick <= YEAH.to) return YEAH_VIEW;
+    if (tick <= SHOCK.from || tick > SHOCK.to) return FULL;
+    const t = Math.min(1, (tick - SHOCK.from) / (SHOCK.full - SHOCK.from));
+    return { ...FULL, x: FULL.x * (1 - t * t * (3 - 2 * t)) };
+  },
   load: (define, doc: SwfDoc) => {
     const shape = (id: number) => shapeOf(doc, id, 'nekomiko wide');
     const wides = new Map<number, Wide>();
@@ -255,9 +288,9 @@ export default defineMod({
       const { x0, x1 } = EDGES.get(c.id) ?? cutEdges(c);
       if (x0 === null && x1 === null) continue;
       wides.set(c.id, {
-        lo: x0 === null ? null : define(warp(c, true, false, x0, Infinity)).id,
-        hi: x1 === null ? null : define(warp(c, false, true, -Infinity, x1)).id,
-        both: x0 === null || x1 === null ? null : define(warp(c, true, true, x0, x1)).id,
+        lo: x0 === null ? null : define(wider(c, x0, null)).id,
+        hi: x1 === null ? null : define(wider(c, null, x1)).id,
+        both: x0 === null || x1 === null ? null : define(wider(c, x0, x1)).id,
         x0, x1,
       });
     }
@@ -279,15 +312,13 @@ export default defineMod({
     const bath = shape(BATH.char);
     const bathWide = new Map([[BATH.char, define(mapShape(
       mapShape(bath, about(BATH.centre[0], BATH.centre[1], BATH.k), (k) => k === 0),
-      (x, y) => [x < -4000 ? x - BATH.fogOut : x > 3000 ? x + BATH.fogOut : x, y], (k) => k === BATH.fog,
+      (x, y) => [x < -4000 ? x - BATH.fogOut : x > 3000 ? x + BATH.fogOut : x, y > 3500 ? y + BATH.fogDown : y], (k) => k === BATH.fog,
     )).id]]);
     const pink = new Map(PINK.chars.map((id) => [id, define(mapShape(shape(id), out(PINK.edge, PINK.out))).id]));
-    const yeah = shape(YEAH.char);
-    const cut = subset(yeah, (k, b) => yeah.paths[k]!.kind !== 'line' || b.xmin < YEAH.cut);
     // the dots and Reimu of the shot of "YEAH!!"
     const yeahShot = new Map([
       [DOTS.char, define(dotted(shape(DOTS.char))).id],
-      [YEAH.char, define(mapShape(cut, out(YEAH.cut, YEAH.out), (k) => cut.paths[k]!.kind === 'fill')).id],
+      [YEAH.char, define(extendYeah(shape(YEAH.char))).id],
     ]);
 
     const stripe = shape(STRIPES.char).bounds;
@@ -301,23 +332,25 @@ export default defineMod({
     const slope = (fy1 - fy0) / (fx1 - fx0);
     const far = 20000;
     const skyArea = define<Shape>({
-      kind: 'shape', id: 0, fills: [sky.fills[0]!], lines: [],
+      kind: 'shape', id: 0, fills: [sky.fills[sky.paths[0]!.style]!], lines: [],
       bounds: { xmin: -far, xmax: far, ymin: foot.ymin - far, ymax: fy0 + slope * (-far - fx0) },
       paths: [{ kind: 'fill', style: 0, path: [0, -far, foot.ymin - far, 1, far, foot.ymin - far, 1, far, fy0 + slope * (far - fx0), 1, -far, fy0 + slope * (-far - fx0), 1, -far, foot.ymin - far] }],
     }).id;
 
     const extraArt = new Map<number, number>([
       [51, define(extendMarisa(shape(51))).id],
-      [187, define(extendShrineBushes(shape(187))).id],
-      [307, define(extendVerandaRoom(shape(307))).id],
-      [308, define(extendVerandaBubble(shape(308))).id],
+      [HILLS, define(extendHills(shape(HILLS))).id],
+      [SHRINE, define(extendShrine(shape(SHRINE))).id],
+      [OFFERING.char, define(offering(shape(OFFERING.char))).id],
+      [306, define(extendBubbleMask(shape(306))).id],
+      [307, define(extendVeranda(shape(307))).id],
+      [308, define(extendBubbleRim(shape(308))).id],
       [316, define(extendVerandaLight(shape(316))).id],
-      [321, define(extendSeaWaves(shape(321))).id],
-      [328, define(extendSeaClouds(shape(328))).id],
-      [329, define(extendOkuuPanel(shape(329))).id],
+      [321, define(extendSea(shape(321))).id],
       [555, define(extendDangoReimu(shape(555))).id],
     ]);
-    const closeupSky = object({ char: define(closeupSkyBg()).id, depth: 5 });
+
+    const closeupHills = object({ char: extraArt.get(HILLS)!, depth: 5 });
 
     const changes: { path: number[]; to: number | null; k: number; cx: number | null; even?: [number, number] }[] = [];
     const walk = (n: Instance, m: Matrix, path: number[], tick: number, s: Stretch | undefined) => {
@@ -359,7 +392,12 @@ export default defineMod({
     return (tick, f) => {
       f.remove({ path: [FRAME] });
       f.swap(extraArt);
-      if (tick >= 862 && tick <= 915) f.add(closeupSky);
+      if (tick >= CLOSEUP.from && tick <= CLOSEUP.to) {
+        // the shot comes out of a darker picture: the hills take the colours of the shrine
+        const shrine = [...f.root.children.values()].find((c) => c.char === extraArt.get(SHRINE));
+        const ty = CLOSEUP.at.ty - CLOSEUP.fall * (CLOSEUP.to + 1 - tick);
+        f.add({ ...closeupHills, matrix: { ...CLOSEUP.at, ty }, cx: shrine?.cx });
+      }
       const band = tick >= BAND_TICKS[0]! && tick <= BAND_TICKS[1]!;
       if (band) {
         f.swap(panels);
