@@ -153,9 +153,15 @@ export function longer(s: Shape, more: number): Shape {
 }
 
 /** The shapes of the movie with the art past the sides of the stage, by character id. */
+/** The hills under the moon (31 s): the right one ends upright past the stage. Its slope goes on down, and lower hills
+ *  follow it to the side of the ground. */
+const hills = (s: Shape): Shape => boxed(edit(s, 3, 'Q 682.7 410.6 708.15 427.85 L 708.15 545.25',
+  'Q 682.7 410.6 708.15 427.85 Q 760 462 815 478 Q 850 487 890 478 Q 940 466 1000 470 L 1000 545.25'));
+
 export function sideArt(doc: SwfDoc): Map<number, Shape> {
   const s = (id: number) => shapeOf(doc, id, WHO);
   return new Map([
+    [51, hills(s(51))],
     [263, bat(s(263))],
     [334, shoulder(s(334))],
     [339, longHair(s(339))],
