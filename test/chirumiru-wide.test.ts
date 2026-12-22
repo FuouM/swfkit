@@ -20,9 +20,14 @@ describe('the boxes of chirumiru wide', () => {
   });
 
   test('the figures that are higher than the stage show whole: the box goes up past the top of the stage', () => {
-    // the raised fist, Mystia with her hat (twice), the raised card, the shout, the flower of Yuka
-    for (const [from, to] of [[60, 62], [1258, 1321], [1692, 1715], [2413, 2474], [3420, 3551]] as const) {
-      for (let t = from; t <= to; t++) expect(boxAt(t).y, `tick ${t}`).toBeLessThanOrEqual(-900);
+    // the top (px) of the raised fist, of Mystia's hat (twice), of the raised card, of the ribbon in the shout, of Yuka's flower
+    for (const [from, to, top] of [[60, 61, -40], [1258, 1321, -20], [1692, 1713, -83], [2413, 2474, -26], [3420, 3530, -20], [3531, 3551, -65]] as const) {
+      for (let t = from; t <= to; t++) {
+        const y = boxAt(t).y / 20;
+        expect(y, `tick ${t}`).toBeLessThanOrEqual(top);
+        // no more room than that: more puts the figure low, behind the lyric line
+        expect(y, `tick ${t}`).toBeGreaterThan(top - 10);
+      }
     }
   });
 
