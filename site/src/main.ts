@@ -27,6 +27,7 @@ import { clipPlayback, frameAt, type SwfPlayer } from '../../src/play';
 import { ScanAhead, ScanPool } from '../../src/scanpool';
 import { MODS } from '../../mods/index';
 import { INDEX_FILE, type MovieEntry } from '../../tools/pages/movies';
+import { SoundClock } from './clock';
 import { fmtTime, ICON, timeSeek } from './fs-controls';
 import { mountModsMenu } from './mods-menu';
 import { pickRenderFile, renderVideo } from './render';
@@ -148,6 +149,8 @@ let loadSeq = 0;
 let playing = false;
 /** The time at `clockAt` (performance.now ms). Paused: the time. */
 let clockT = 0, clockAt = 0;
+/** The time of the playing sound, smooth between the steps of its `currentTime`. */
+const soundClock = new SoundClock();
 let lastTick = -1;
 let looping = false;
 let volume = 1, muted = false;
@@ -157,6 +160,8 @@ let frameMs = 16.7, renderMs = 0, lastFrame = performance.now(), lastStats = 0;
 /** The workers that scan the fills and lines of the ticks ahead (all movies). */
 const pool = new ScanPool();
 let shownPlaying: boolean | null = null;
+/** The text of the time on the bar. */
+let shownTime = '';
 /** The picture area in device px. */
 let areaW = 1, areaH = 1;
 let resizeTimer = 0;
@@ -397,11 +402,13 @@ async function openMovie(m: MovieEntry, startAt = 0, ids?: string[]) {
   }
 }
 
-function time(): number {
+/** The time of the movie at page time `now` (ms). */
+function time(now = performance.now()): number {
   if (!open) return 0;
   if (!playing) return clockT;
-  if (open.audio) return open.audio.currentTime;
-  return clockT + ((performance.now() - clockAt) / 1000) * speed;
+  if (open.audio) return soundClock.read(open.audio.currentTime, now, speed);
+  // the time of an animation frame can be before the start of the clock
+  return clockT + (Math.max(0, now - clockAt) / 1000) * speed;
 }
 
 function setTime(t: number) {
@@ -409,6 +416,7 @@ function setTime(t: number) {
   clockT = t;
   clockAt = performance.now();
   if (open?.audio) open.audio.currentTime = t;
+  soundClock.reset();
   if (!playing) draw(t, true);
 }
 
@@ -419,9 +427,11 @@ function setPlaying(on: boolean) {
   clockT = time();
   clockAt = performance.now();
   playing = on;
+  soundClock.reset();
   if (open?.audio) {
     if (on) open.audio.play().catch((e: unknown) => showStatus(`Sound: ${String(e)}`, true));
-    else { open.audio.pause(); clockT = open.audio.currentTime; }
+    // the time stays that of the frame on screen: `currentTime` can be a step behind it
+    else open.audio.pause();
   }
 }
 
@@ -533,7 +543,7 @@ function loop(now: number) {
   frameMs = frameMs * 0.95 + (now - lastFrame) * 0.05;
   lastFrame = now;
   if (!open || rendering) return;
-  const t = time();
+  const t = time(now);
   if (playing) {
     if (t >= duration() && (looping || !open.audio)) ended();
     else draw(t, false);
@@ -544,7 +554,9 @@ function loop(now: number) {
     btnPlay.classList.toggle('daw-on', playing);
     btnPlay.setAttribute('aria-label', playing ? 'Pause' : 'Play');
   }
-  timeNow.textContent = fmtTime(t);
+  // a new text makes the browser lay out the bar again, also when it is the same
+  const at = fmtTime(t);
+  if (at !== shownTime) timeNow.textContent = shownTime = at;
   seek.setTime(t);
   if (now - lastStats < 500) return;
   lastStats = now;

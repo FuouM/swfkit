@@ -22,7 +22,7 @@
 // the end.
 import * as THREE from 'three';
 import type { ColorTransform, Csm, DocVideo, EditText, FillStyle, LineStyle, Matrix, MorphShape, PathData, Rect, Rgba, Shape, StaticText, SwfDoc, Timeline } from './format/doc';
-import { blendFactors, byteTexture, dropComp, FSPass, makeDraw, nearest, Pool, QUAD, rectGeometry, sendRects, setMatrix, stencil, takeComp, target, upload, warmTarget, type Draw } from './gl';
+import { blendFactors, byteTexture, dropComp, dropRects, FSPass, makeDraw, nearest, Pool, QUAD, rectGeometry, RunBuffer, setMatrix, stencil, takeComp, target, upload, warmTarget, type Draw } from './gl';
 import { IDENTITY } from './format/reader';
 import { SPREADS } from './format/shape';
 import {
@@ -90,10 +90,6 @@ const NO_SCAN: Scan = { s: { rects: new Float32Array(0), box: [0, 0, 0, 0], lo: 
  *  that last drew it as an opaque solid fill. */
 type Scan = { s: ScanFill; geo: THREE.InstancedBufferGeometry | null; used: number; drawn: number };
 
-/** A run draw with its geometry of RUN_MAX rectangles and the arrays of the geometry: the rectangles (x0, y0, x1, y1)
- *  and the colours (r, g, b, a bytes, one word each). */
-type RunDraw = { d: Draw; g: THREE.InstancedBufferGeometry; pos: Float32Array; col: Uint32Array };
-
 /** The rectangles that the cache of covered samples keeps (16 bytes each). Past it the least recently used go. */
 const SCAN_BUDGET = 1 << 24;
 /** The numbers of a path (path data) below which `prefetch` leaves its scan to the frame. */
@@ -111,9 +107,13 @@ function setCx(u: Record<string, THREE.IUniform>, cx: ColorTransform | undefined
 /** rcpps.ts as the vec4 array of the CX shader code. */
 const RCPPS_V4 = Array.from({ length: 64 }, (_, i) => new THREE.Vector4(RCPPS[4 * i], RCPPS[4 * i + 1], RCPPS[4 * i + 2], RCPPS[4 * i + 3]));
 
-/** The most rectangles of one run draw. A larger run draws in parts: a new buffer of millions of rectangles stalls
- *  its frame (measured: about 16 ms), a new part of this size does not. */
+/** The most rectangles of the runs of one flush. When more come, the runs so far draw first: a new buffer of millions
+ *  of rectangles stalls its frame (measured: about 16 ms), one of this size does not. */
 const RUN_MAX = 1 << 16;
+/** The sizes (rectangles) of the buffers of runs. The runs of a flush share the smallest that holds them: a buffer of
+ *  its own of RUN_MAX for each run made more than 100 MB of buffers in a frame of many runs (measured: 260 to 600 ms,
+ *  chirumiru wide at tick 815), and an upload for each run took 5 ms a frame in Firefox. */
+const RUN_SIZES = [256, 4096, RUN_MAX] as const;
 /** The rectangles of an opaque solid fill from which it draws its cached geometry (`solidFill`), not the open run
  *  (measured: 64 costs more than 256, 256 and 1024 are equal). */
 const OWN_DRAW = 256;
@@ -225,28 +225,28 @@ export class SwfGpuRenderer {
     d.mat.stencilWrite = false;
     return d;
   });
-  /** Draws of the open run: opaque solid fills and lines, written without blending (see the header). Each draw owns
-   *  a geometry of RUN_MAX rectangles, and the run writes into its arrays. */
+  /** Draws of the runs: opaque solid fills and lines, written without blending (see the header). */
   private runDraws = new Pool(() => {
     const d = makeDraw(VERT_RUN, FRAG_RUN, {}, true);
-    const pos = new Float32Array(4 * RUN_MAX), col = new Uint8Array(4 * RUN_MAX), g = rectGeometry(pos, col);
-    d.mesh.geometry = g;
     d.mat.blending = THREE.NoBlending;
-    this.runArrays.set(d, { d, g, pos, col: new Uint32Array(col.buffer) });
     return d;
-  }, true);
-  /** The geometry and the arrays of each run draw. */
-  private runArrays = new Map<Draw, RunDraw>();
+  });
+  /** The buffers of the runs, one of each size of RUN_SIZES (made at its first use). */
+  private runBuffers: (RunBuffer | undefined)[] = [];
   private pools = [
     this.fillMarks, this.boxes, this.lines, this.paints, this.paintsB, this.flats, this.flatsB, this.fillPaints, this.fillPaintsB, this.fillFlatsB, this.fillSolids,
     this.pxPaints, this.pxCovers, this.pxCoversB,
     this.fringes, this.comps, this.warps, this.runDraws,
   ];
-  /** The open run: its draw, its geometry, the arrays of the geometry and its count of rectangles `rn` (at most
-   *  RUN_MAX). The rectangles are x0, y0, x1, y1 in target samples. The colours are r, g, b, a bytes, one word each in
-   *  `col`. */
-  private run: RunDraw | null = null;
+  /** The rectangles of the runs queued since the last `sendRuns`, one run after the other: x0, y0, x1, y1 in target
+   *  samples, and their colours (r, g, b, a bytes, one word each: WebGL hosts are little endian). `rn`: their count (at
+   *  most RUN_MAX). `r0`: the first of the open run (`rn`: no run is open). */
+  private runPos = new Float32Array(4 * RUN_MAX);
+  private runCol = new Uint32Array(RUN_MAX);
   private rn = 0;
+  private r0 = 0;
+  /** The queued runs: draw, first rectangle, count. */
+  private queuedRuns: { d: Draw; from: number; n: number }[] = [];
   private list: THREE.Object3D[] = [];
   private batch = new THREE.Scene();
   private cam: THREE.OrthographicCamera;
@@ -343,7 +343,7 @@ export class SwfGpuRenderer {
       this.pushRaw(d);
     }
     this.flush();
-    // the run draws and the line draws keep their own geometry
+    // the line draws keep their own geometry
     for (const [d, g] of drawn) d.mesh.geometry = g;
     this.target = this.comp;
     for (const p of this.passes) p.warm(this.gl);
@@ -493,7 +493,7 @@ export class SwfGpuRenderer {
     if (k.startsWith('L')) { this.linesAhead.set(k.slice(1), { f: fill, at: this.frame, use }); return; }
     const e = this.scans.get(k);
     if (e && e.s.lo <= fill.lo && e.s.hi >= fill.hi) { e.used = Math.max(e.used, use); return; }
-    if (e) { e.geo?.dispose(); this.scanRects -= e.s.rects.length >> 2; }
+    if (e) { if (e.geo) dropRects(e.geo); this.scanRects -= e.s.rects.length >> 2; }
     this.scans.set(k, { s: fill, geo: null, used: Math.max(e?.used ?? 0, use), drawn: -2 });
     this.scanRects += fill.rects.length >> 2;
   }
@@ -601,7 +601,7 @@ export class SwfGpuRenderer {
   private dropGeometry(drop: (key: string) => boolean) {
     for (const [k, e] of [...this.scans]) {
       if (!drop(k)) continue;
-      e.geo?.dispose();
+      if (e.geo) dropRects(e.geo);
       this.scanRects -= e.s.rects.length >> 2;
       this.scans.delete(k);
     }
@@ -610,13 +610,14 @@ export class SwfGpuRenderer {
   dispose() {
     dropComp(this.gl, this.comp);
     for (const t of [...this.groups, ...this.temps, ...this.pxTemps]) t.dispose();
-    for (const e of this.scans.values()) e.geo?.dispose();
+    for (const e of this.scans.values()) if (e.geo) dropRects(e.geo);
     this.scans.clear();
     this.textures.dispose();
     for (const e of this.edits.values()) e.tex.dispose();
     this.dropSaffrons(() => true);
     this.runs?.dispose();
     for (const p of this.pools) p.dispose();
+    for (const b of this.runBuffers) b?.dispose();
     for (const p of this.passes) p.dispose();
     this.filters.dispose();
   }
@@ -638,6 +639,7 @@ export class SwfGpuRenderer {
   private flush() {
     this.closeRun();
     if (!this.list.length) return;
+    this.sendRuns();
     this.batch.children = this.list;
     this.gl.setRenderTarget(this.target);
     this.gl.render(this.batch, this.tm ? this.gcam : this.cam);
@@ -647,41 +649,44 @@ export class SwfGpuRenderer {
   }
 
   /** Adds the rectangles of a fill (`scan`), moved by `tx`, `ty` samples, in colour `c` (sRGB 0..255) to the open run.
-   *  A full run is queued and a new run takes the rest: the draws of a run write in order, so the parts draw as one. */
+   *  Full arrays draw first and a new run takes the rest: the draws write in order, so the parts draw as one. */
   private runSpans(s: ScanFill, tx: number, ty: number, c: Rgba) {
     const t = s.rects;
     // the bytes r, g, b, a in memory order: WebGL hosts are little endian
     const word = c[0] | (c[1] << 8) | (c[2] << 16) | (c[3] << 24);
     for (let i = 0; i < t.length;) {
-      if (this.rn === RUN_MAX) this.closeRun();
-      const run = this.openRun(), P = run.pos;
+      if (this.rn === RUN_MAX) this.flush();
+      const P = this.runPos;
       const k = Math.min(RUN_MAX - this.rn, (t.length - i) >> 2);
       for (let o = this.rn * 4, end = i + 4 * k; i < end; i += 4, o += 4) {
         P[o] = t[i]! + tx; P[o + 1] = t[i + 1]! + ty; P[o + 2] = t[i + 2]! + tx; P[o + 3] = t[i + 3]! + ty;
       }
-      run.col.fill(word, this.rn, this.rn + k);
+      this.runCol.fill(word, this.rn, this.rn + k);
       this.rn += k;
     }
   }
 
-  /** The open run, or a new one on the next run draw: the run writes into the arrays of its geometry, so the
-   *  rectangles are copied once. */
-  private openRun(): RunDraw {
-    return (this.run ??= this.runArrays.get(this.runDraws.next())!);
-  }
-
   /** Queues the open run as one draw (tested against the open masks). */
   private closeRun() {
-    const n = this.rn, run = this.run;
-    if (!run) return;
-    this.rn = 0;
-    this.run = null;
-    const d = run.d;
-    // every run draw has a geometry of RUN_MAX rectangles: no buffer grows in a frame
-    sendRects(run.g, n);
+    const from = this.r0, n = this.rn - from;
+    if (!n) return;
+    this.r0 = this.rn;
+    const d = this.runDraws.next();
+    this.queuedRuns.push({ d, from, n });
     setMatrix(d.mesh, IDENTITY);
     stencil(d.mat, THREE.EqualStencilFunc, this.level, 0xff, 0, THREE.KeepStencilOp, THREE.KeepStencilOp);
     this.pushRaw(d);
+  }
+
+  /** Gives the queued runs their rectangles, in the smallest buffer that holds them. */
+  private sendRuns() {
+    const n = this.rn;
+    if (!n) return;
+    const i = RUN_SIZES.findIndex((s) => s >= n), b = (this.runBuffers[i] ??= new RunBuffer(RUN_SIZES[i]!));
+    b.set(this.runPos.subarray(0, 4 * n), this.runCol.subarray(0, n));
+    this.queuedRuns.forEach((r, k) => { r.d.mesh.geometry = b.part(k, r.from, r.n); });
+    this.queuedRuns = [];
+    this.rn = this.r0 = 0;
   }
 
   private clear(t: THREE.WebGLRenderTarget, c: Rgba) {
@@ -949,13 +954,14 @@ export class SwfGpuRenderer {
       if (e) {
         wlo = Math.min(lo - (this.sh >> 2), e.s.lo);
         whi = Math.max(hi + (this.sh >> 2), e.s.hi);
-        e.geo?.dispose();
+        if (e.geo) dropRects(e.geo);
         this.scanRects -= e.s.rects.length >> 2;
       }
       const [a, b] = path();
       e = { s: scanFill(a, b, r, m.a, m.b, m.c, m.d, this.stroker.edges.wide, odd, wlo, whi), geo: null, used: 0, drawn: -2 };
       this.scans.set(k, e);
       this.scanRects += e.s.rects.length >> 2;
+      this.pool?.drop(this.player.doc, k, e.s.lo, e.s.hi);
     }
     e.used = Math.max(e.used, this.frame);
     return e;
@@ -973,7 +979,7 @@ export class SwfGpuRenderer {
     const old = [...this.scans].sort((x, y) => rank(x[1].used) - rank(y[1].used));
     for (const [k, e] of old) {
       if (this.scanRects <= (e.used < past ? SCAN_BUDGET >> 1 : SCAN_BUDGET)) break;
-      e.geo?.dispose();
+      if (e.geo) dropRects(e.geo);
       this.scanRects -= e.s.rects.length >> 2;
       this.scans.delete(k);
     }
@@ -1044,6 +1050,7 @@ export class SwfGpuRenderer {
       const pen = this.player.pen;
       st.stroke(s.paths[k]!.path, endOf(s, k), r, m, penWidth(w, l.pixelHinting, m, pen), l, pen);
       f = st.edges.fill(true);
+      this.pool?.drop(this.player.doc, `L${key}`, lo, hi);
     }
     this.strokes.set(key, f);
     if (!f.rects.length) return;
