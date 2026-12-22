@@ -21,7 +21,9 @@ import { box, homMul, invert, mul } from '../../src/geom';
 import { defineMod, object, type Box } from '../../src/mod';
 import type { Instance } from '../../src/play';
 import { glow, mapPath, mapShape, pathBox, rect, shapeOf, solid, subpaths, subset, widen } from '../kit';
+import { relook } from '../sub';
 import { moreStripes, redraw, ribbon, wholeReimu, zoomed, type Redraw } from './art';
+import { LYRICS, lyricDepth, SUB } from './sub';
 
 /** The shown box of most ticks (twips): 683 x 384 px, the stage centred across, the bottom of the band at the bottom. */
 const PICTURE: Box = { x: -1707, y: -960, width: 13654, height: 7680 };
@@ -88,6 +90,8 @@ const BAR_TOP = 6600;
 /** How far the texts of the lower bar move up (twips): into the bottom of the picture, or to its top. */
 const LIFT = 880;
 const LIFT_TOP = 7600;
+/** The least gap (twips) under the lyric line. */
+const SUB_MARGIN = 130;
 /** The outline of a text drawn `k` times as large. */
 const outlines = new Map<number, Filter[]>();
 const outline = (k: number): Filter[] => {
@@ -741,6 +745,8 @@ export default defineMod({
       const s = mapShape(shapeOf(doc, char, 'chirumiru wide'), (x, y) => [rx + (x - rx) * RAYS.k, ry + (y - ry) * RAYS.k]);
       swaps.set(char, define(s).id);
     }
+    // the Japanese lyric line gets the edge of the English one
+    for (const [id, to] of relook(define, doc, LYRICS, SUB, 0.3)) swaps.set(id, to);
     const depths: number[] = [];
     return (tick, f) => {
       f.swap(swaps);
@@ -775,15 +781,20 @@ export default defineMod({
       // the texts of the lower bar move up into the picture
       for (const c of f.root.children.values()) {
         const ch = doc.characters[c.char];
-        if (c.depth !== NOTE && ch?.kind === 'text' && c.visible && box(c.matrix, ch.bounds).ymin > BAR_TOP) depths.push(c.depth);
+        // (the English lines and the restyled Japanese ones are shapes)
+        const words = ch?.kind === 'text' || (ch?.kind === 'shape' && c.depth === lyricDepth(tick));
+        if (c.depth !== NOTE && words && c.visible && box(c.matrix, ch.bounds).ymin > BAR_TOP) depths.push(c.depth);
       }
       // (they have the same size and place on the screen in every box)
       const lift = shot?.lyricTop ? LIFT_TOP : LIFT, k = shown.width / PICTURE.width;
-      const place: Matrix = { a: k, b: 0, c: 0, d: k, tx: shown.x - PICTURE.x * k, ty: shown.y - (PICTURE.y + lift) * k };
       for (const d of depths) {
+        // two lines reach further down than one: they move up more, clear of the edge of the picture
+        const c = f.at([d])!, low = box(c.matrix, (doc.characters[c.char] as Shape).bounds).ymax - PICTURE.y - PICTURE.height + SUB_MARGIN;
+        const up = Math.max(lift, low);
+        const place: Matrix = { a: k, b: 0, c: 0, d: k, tx: shown.x - PICTURE.x * k, ty: shown.y - (PICTURE.y + up) * k };
         f.edit({ path: [d] }, (c) => {
           c.matrix = mul(place, c.matrix);
-          c.filters = outline(k);
+          if (doc.characters[c.char]?.kind === 'text') c.filters = outline(k);
         });
       }
       depths.length = 0;

@@ -119,6 +119,24 @@ The display fonts for lettering are subsets of fonts from Google Fonts, each wit
 
 The source files are large (they have the Japanese glyphs) and are not in the repository. Get them from `https://github.com/google/fonts` (`ofl/<name>/` or `apache/<name>/`) to convert them again.
 
+### Text that belongs to the picture
+
+An English text looks like a part of the movie when its letters have the character of the Japanese letters: a brush for a brush, a mincho for a mincho, a heavy gothic for a heavy gothic, with the same weight, colours and edges.
+
+- `lettering` (`mods/letter.ts`) draws a word as a shape with a face, edges, a tilt or a warp. `bold` makes the thin strokes of a font heavier.
+- `restyle` turns a static text into such a shape. The letters keep their places, sizes and colours. Use it with `inPlace` to set the English text on the lines of the Japanese text and then give it a weight and edges.
+- `subtitle` (`mods/sub.ts`) sets a lyric line. Each movie has its style in `mods/<movie>/sub.ts`. `*` marks the words in the accent colour. `\n` makes two lines.
+- `relook` (`mods/sub.ts`) gives the lyric lines of the movie the face and the edges of the same style. The `wide` mods use it, because there the line is on the picture and not on a black bar.
+
+| Movie | Lyric line |
+|---|---|
+| chirumiru | white ice, blue edge, dark rim; ice blue accent |
+| lroom_marisa_stole | white, pink edge, slate rim; yellow accent |
+| lroom_overdrive | white round letters, pink edge, dark rim; yellow accent |
+| iosys_toho9_sansuukyoushitsu | blue, white edge, thin blue rim (`LYRIC_LOOK` in `english.ts`) |
+
+Look at the English text and the Japanese text side by side at the size of the player. An edge does not shrink with the letters: make a long line two lines before the letters become small.
+
 ## The web player
 
 - The Mods menu in the menu bar shows Original and the mods of the open movie. Original turns all mods off. A check box turns one mod on or off. The mods apply in the order of the menu.
@@ -139,7 +157,7 @@ The source files are large (they have the Japanese glyphs) and are not in the re
 
 ## The mods of chirumiru
 
-- `english`: English texts in place of all Japanese static texts: the lyric line, the speech bubbles, the credits, the game screens, the end card. An English text gets the place, motion, colour transform, filters and frames of the Japanese text. The lines that show glyph by glyph show the English line letter by letter at the same rate.
+- `english`: English texts in place of all Japanese static texts: the lyric line, the speech bubbles, the credits, the game screens, the end card. An English text gets the place, motion, colour transform, filters and frames of the Japanese text. The `Type` constants in `english.ts` give each kind of Japanese letters its English letters. The lines that show glyph by glyph show the English line letter by letter at the same rate.
 - `clean`: no lyric line.
 - `wide`: 16:9. The mod extends the picture. It does not crop or zoom. The movie draws its picture in a 16:9 band (y 48..336 px) between two black bars. The mod removes the bars and the black frame round the stage, and shows more of the movie round the band. Each shot has its own box (`FRAMES` in `wide.ts`), and each box holds the whole band. Where the movie has art under the band, the box is the whole stage height (683 x 384 px), so the band is in the middle. Where the figures end in a straight cut just under the band, the box is the stage from its top to 338 px. Where the art stops at the band, the bottom of the band is the bottom of the picture, and all of the extra room is above it.
   - Plain boxes and gradients that reach the edges of the band stretch to the edges of the picture. Art keeps its form: a list names how each detailed shape grows (evenly: word walls, painted backgrounds, pictures; about the centre: rays and stripes; at its outer edges only: frames, the room, the TV). There are no blurred copies.
@@ -149,7 +167,7 @@ The source files are large (they have the Japanese glyphs) and are not in the re
   - Scenery behind figures (the lake, the night with the moon, the violet glow) keeps its height on the picture: the horizon and the moon stay where the figures need them, and the sky goes on above.
   - Upright stripes keep their width and go on at the sides.
   - Art that the bars or the stage edges hid, and that the movie does not have, is added in `mods/chirumiru/art.ts` and in the edits of `wide.ts`: the right half of Reimu (58 s), the ribbon of Cirno in her close up (80 s), her fists (92 and 93 s), a wing, a forearm. Reimu is drawn by hand (`draw`: a path from drawing commands) round the face of Marisa beside her, whose jaw is the same. The other parts come from the art of the movie: a ribbon or a fist of another shape, a line that goes on.
-  - The lyric line moves up into the bottom of the picture, with an outline. In shots with text at the bottom of the picture (dialogue, a numbered list), it goes to the top. The note "This work is fiction" goes to the lower left corner.
+  - The lyric line moves up into the bottom of the picture, with the edges of `sub.ts`. Two lines move up more than one. In shots with text at the bottom of the picture (dialogue, a numbered list), it goes to the top. The note "This work is fiction" goes to the lower left corner.
   - The end card uses the whole stage. There the mod shows the stage height, widened to 16:9.
 
 ## The mods of iosys_toho9_sansuukyoushitsu

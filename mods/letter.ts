@@ -1,7 +1,7 @@
 // Lettering: words as a shape of glyph outlines, for logos and big words that the movies draw as art. A lettering
 // has a face (a solid colour or a gradient) and edges under it: outlines of a given width, drop shadows and
 // extrusions. Each letter can move, turn and scale, the whole can slant, turn and warp.
-import type { FillStyle, Font, LineStyle, PathData, Rect, Rgba, Shape } from '../src/format/doc';
+import type { FillStyle, Font, LineStyle, PathData, Rect, Rgba, Shape, StaticText, SwfDoc } from '../src/format/doc';
 import { glyphOf } from '../src/mod';
 import { mapPath, pathBox, subpaths, type Align } from './kit';
 
@@ -23,6 +23,8 @@ export interface LetterStyle {
   face: Paint;
   /** The face of letter `i` (not counting spaces and line breaks), in place of `face`: words of another colour. */
   faceOf?: (i: number) => Paint;
+  /** The face grows by this width (px) in its own paint: the thin strokes of a font as heavy as those of the movie. */
+  bold?: number;
   /** The edges, the lowest first. */
   edges?: readonly Edge[];
   /** The distance of two baselines (px). Default: 1.1 em. */
@@ -32,6 +34,9 @@ export interface LetterStyle {
   /** The centre of the lettering (px). Default: the origin. */
   x?: number;
   y?: number;
+  /** (`x`, `y`) is the anchor of the first line on its baseline, not the centre of the lettering: lines of different
+   *  letters stay on the same line. */
+  baseline?: boolean;
   align?: Align;
   /** Space added after each letter (px). */
   tracking?: number;
@@ -128,7 +133,7 @@ export function letterPaths(str: string, style: LetterStyle): PathData[] {
   });
   const b = { xmin: Infinity, ymin: Infinity, xmax: -Infinity, ymax: -Infinity };
   for (const p of out) grow(b, p, 0);
-  const mx = (b.xmin + b.xmax) / 2, my = (b.ymin + b.ymax) / 2;
+  const mx = style.baseline ? 0 : (b.xmin + b.xmax) / 2, my = style.baseline ? 0 : (b.ymin + b.ymax) / 2;
   const t = ((style.turn ?? 0) * Math.PI) / 180, ct = Math.cos(t), st = Math.sin(t);
   const ox = style.x ?? 0, oy = style.y ?? 0;
   return out.map((p) => mapPath(p, (x, y) => {
@@ -168,12 +173,12 @@ function islands(p: PathData): PathData[] {
   for (const h of contours) {
     if (Math.sign(h.a) === sign) continue;
     const cx = (h.b.xmin + h.b.xmax) / 2, cy = (h.b.ymin + h.b.ymax) / 2;
-    // the smallest outer contour round the centre of the hole
-    let best: (typeof outer)[number] | undefined;
-    for (const o of outer) {
-      if (cx < o.b.xmin || cx > o.b.xmax || cy < o.b.ymin || cy > o.b.ymax) continue;
-      if (!best || Math.abs(o.a) < Math.abs(best.a)) best = o;
-    }
+    // the smallest outer contour round the hole (囲 has a glyph part inside its hole: the part is not round it), or
+    // round its centre where strokes make the hole together
+    const smallest = (round: (o: Rect) => boolean) =>
+      outer.reduce<(typeof outer)[number] | undefined>((m, o) => (round(o.b) && (!m || Math.abs(o.a) < Math.abs(m.a)) ? o : m), undefined);
+    const best = smallest((o) => o.xmin <= h.b.xmin && o.xmax >= h.b.xmax && o.ymin <= h.b.ymin && o.ymax >= h.b.ymax)
+      ?? smallest((o) => o.xmin <= cx && o.xmax >= cx && o.ymin <= cy && o.ymax >= cy);
     if (best) holes.get(best.c)!.push(h.c);
     else lone.push(h.c);
   }
@@ -211,6 +216,41 @@ export function letterShapes(str: string, style: LetterStyle): Shape[] {
   return letters.map((p, i) => build([p], style, face, i));
 }
 
+/** What a text of the document becomes as lettering. `face`: default the colour of each run. */
+export type Restyle = Pick<LetterStyle, 'bold' | 'edges'> & { face?: Paint };
+
+/** The static text `t` as a shape of its glyph outlines in `style`: the letters keep their places, sizes and colours, and
+ *  get the weight and the edges of the style. `fonts`: the font of a run by its id. */
+export function restyle(t: StaticText, fonts: (id: number) => Font, style: Restyle): Shape {
+  const m = t.matrix, letters: PathData[] = [], colors: Rgba[] = [];
+  for (const r of t.runs) {
+    const font = fonts(r.font), s = r.height / font.em;
+    let x = r.x;
+    for (const [g, adv] of r.glyphs) {
+      const x0 = x, glyph = font.glyphs[g];
+      if (glyph?.length) {
+        letters.push(mapPath(glyph, (gx, gy) => {
+          const px = x0 + gx * s, py = r.y + gy * s;
+          return [Math.round(m.a * px + m.c * py + m.tx), Math.round(m.b * px + m.d * py + m.ty)];
+        }));
+        colors.push(r.color);
+      }
+      x += adv;
+    }
+  }
+  const { face } = style;
+  return build(letters, { bold: style.bold, edges: style.edges, face: face ?? colors[0]!, ...(face ? {} : { faceOf: (i: number) => colors[i]! }) }, boxOf(letters), 0);
+}
+
+/** The font of a run of a text of `doc`, for `restyle`. */
+export function fontsOf(doc: SwfDoc): (id: number) => Font {
+  return (id) => {
+    const c = doc.characters[id];
+    if (c?.kind !== 'font') throw new Error(`character ${id} is not a font`);
+    return c;
+  };
+}
+
 function twips(letters: readonly PathData[]): PathData[] {
   return letters.map((p) => mapPath(p, (x, y) => [Math.round(x * 20), Math.round(y * 20)]));
 }
@@ -223,7 +263,7 @@ function boxOf(letters: readonly PathData[]): Rect {
 
 /** The shape of `letters` (twips) in `style`: the edges, then the face. `face`: the box of the gradients. `first`: the
  *  index of the first letter in the lettering. */
-function build(letters: readonly PathData[], style: LetterStyle, face: Rect, first: number): Shape {
+function build(letters: readonly PathData[], style: Pick<LetterStyle, 'face' | 'faceOf' | 'edges' | 'bold'>, face: Rect, first: number): Shape {
   const shape: Shape = { kind: 'shape', id: 0, bounds: boxOf(letters), fills: [], lines: [], paths: [] };
   for (const e of style.edges ?? []) {
     const steps = e.steps ?? 1;
@@ -244,13 +284,22 @@ function build(letters: readonly PathData[], style: LetterStyle, face: Rect, fir
       }
     }
   }
-  const faces = new Map<Paint, number>();
+  const faces = new Map<Paint, number>(), lines = new Map<number, number>();
   letters.forEach((p, k) => {
     const paint = style.faceOf?.(first + k) ?? style.face;
     let fill = faces.get(paint);
     if (fill === undefined) {
       shape.fills.push(fillOf(paint, face));
       faces.set(paint, (fill = shape.fills.length - 1));
+      if (style.bold) {
+        shape.lines.push(lineOf(paint, Math.round(style.bold * 40), face));
+        lines.set(fill, shape.lines.length - 1);
+      }
+    }
+    const line = lines.get(fill);
+    if (line !== undefined) {
+      shape.paths.push({ kind: 'line', style: line, path: p });
+      grow(shape.bounds, p, style.bold! * 20);
     }
     for (const i of islands(p)) shape.paths.push({ kind: 'fill', style: fill, path: i });
   });
