@@ -140,3 +140,11 @@ The source files are large (they have the Japanese glyphs) and are not in the re
   - Speech bubbles keep their form, so the text stays in the middle of the bubble.
   - The lyric line moves up into the bottom of the picture, with an outline. In shots with text at the bottom of the picture (dialogue, a numbered list), it goes to the top. The note "This work is fiction" goes to the lower left corner.
   - The end card uses the whole stage. There the mod shows the stage height, widened to 16:9.
+
+## The 16:9 mod of lroom_overdrive
+
+`wide` shows the whole stage height and widens the 4:3 stage to 16:9 (640 x 360 px). The comments of `mods/lroom_overdrive/wide.ts` say how each background, row and figure reaches the sides.
+
+- `mods/lroom_overdrive/art.ts` has the art that the sides of the stage hid and that the movie does not have: the shoulder and the long hair of the two players in their close-ups, the ends of their hair behind them, the hair down the back of the girl at 76 s, the end of the bat and the bushes at 38 s, more folds of the curtain and more floor in the room of the doctor, longer lines of the burst. `replace` puts these shapes in place of those of the movie, so the other rules still find them by their id.
+- Rows of icons and Tewis and the strips of words get copies at the distance of the row. The mod finds them by their place op, because the `english` and `hq` mods give some of them other characters.
+- Objects that fly in start further out, so that they do not appear in the middle of the wider picture, and the hopping girl falls on until she is out of it.
