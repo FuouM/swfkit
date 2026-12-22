@@ -5,7 +5,7 @@ import { SUB as CHIRUMIRU } from '../mods/chirumiru/sub';
 import { lettering, restyle, type LetterStyle } from '../mods/letter';
 import { SUB as MARISA } from '../mods/lroom_marisa_stole/sub';
 import { SUB as OVERDRIVE } from '../mods/lroom_overdrive/sub';
-import { relook, subtitle, type SubStyle } from '../mods/sub';
+import { oneLine, relook, subtitle, type SubStyle } from '../mods/sub';
 import type { Rgba, Shape, SwfDoc } from '../src/format/doc';
 import { text } from '../src/mod';
 
@@ -70,4 +70,16 @@ describe('lyric lines', () => {
     expect([...swaps]).toEqual([[2, 9]]);
     expect(made[0]!.lines.length).toBe(CHIRUMIRU.edges!.length + 1);
   });
+});
+
+test('oneLine sets a lyric line of two lines as one line with the same middle', () => {
+  const style = { font: POP, size: 21, width: 300, face: [255, 255, 255, 255] as [number, number, number, number], accent: [0, 0, 0, 255] as [number, number, number, number], edges: [] };
+  const two = subtitle('Fire *Frost Columns* at once,\nto answer at once!', 40, 0, style);
+  const one = oneLine(two, 640)!;
+  const w = (s: typeof two) => s.bounds.xmax - s.bounds.xmin, h = (s: typeof two) => s.bounds.ymax - s.bounds.ymin;
+  expect(h(one)).toBeLessThan(h(two) * 0.7);
+  expect(w(one)).toBeGreaterThan(w(two));
+  expect(w(one)).toBeLessThanOrEqual(640 * 20 + 40);
+  expect(Math.abs((one.bounds.xmin + one.bounds.xmax) / 2 - 800)).toBeLessThan(40);
+  expect(oneLine(one, 640)).toBeUndefined();
 });

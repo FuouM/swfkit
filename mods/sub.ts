@@ -12,6 +12,13 @@ export interface SubStyle extends LetterStyle {
   accent: Paint;
 }
 
+/** For the paths of a lyric line of two lines: how to set it as one line. */
+const JOINED = new WeakMap<object, (width: number) => Shape>();
+
+/** The two line lyric line `s` of `subtitle` as one line with the same middle, at most `width` px wide: a wide
+ *  picture has the room, and one line covers less of it. Undefined for all other shapes. */
+export const oneLine = (s: Shape, width: number): Shape | undefined => JOINED.get(s.paths)?.(width);
+
 /** The lyric line `en` centred at `x` with its baseline at `y` (px, in the space of the text that it replaces). Words
  *  between `*` marks have the accent colour. A long line has a line break: the pair is a little smaller and centred about the place of one
  *  line. */
@@ -25,10 +32,12 @@ export function subtitle(en: string, x: number, y: number, style: SubStyle): Sha
     else if (ch.trim()) hot.push(on);
   }
   const em = lines > 1 ? style.size * 0.9 : style.size, lead = em * 1.14;
-  return lettering(en.replaceAll('*', ''), {
+  const shape = lettering(en.replaceAll('*', ''), {
     ...style, size: em, lead, baseline: true, x, y: y - ((lines - 1) * lead) / 2,
     faceOf: (i) => (hot[i] ? style.accent : style.face),
   });
+  if (lines > 1) JOINED.set(shape.paths, (width) => subtitle(en.replaceAll('\n', ' '), x, y, { ...style, width }));
+  return shape;
 }
 
 /** The lines `ids` of the movie (static texts) in the face and the edges of `style`, for `ModFrame.swap`. `bold`: the

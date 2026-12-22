@@ -21,55 +21,63 @@ import { box, homMul, invert, mul } from '../../src/geom';
 import { defineMod, object, type Box } from '../../src/mod';
 import type { Instance } from '../../src/play';
 import { glow, mapPath, mapShape, pathBox, rect, shapeOf, solid, subpaths, subset, widen } from '../kit';
-import { relook } from '../sub';
+import { oneLine, relook } from '../sub';
 import { moreStripes, redraw, ribbon, wholeReimu, zoomed, type Redraw } from './art';
 import { LYRICS, lyricDepth, SUB } from './sub';
 
+const STAGE_W = 10240;
 /** The shown box of most ticks (twips): 683 x 384 px, the stage centred across, the bottom of the band at the bottom. */
 const PICTURE: Box = { x: -1707, y: -960, width: 13654, height: 7680 };
 /** The shown box of the end card: the stage height, widened to 16:9. */
 const CARD: Box = { x: -1707, y: 0, width: 13654, height: 7680 };
-/** A box that goes up to 85 px above the stage, for the card in the hand of Cirno and the flower on the
- *  head of Yuka in their close ups. */
-const TALL: Box = { x: -2364, y: -1700, width: 14968, height: 8420 };
+/** The 16:9 box from `top` to `bottom` (px of the stage), centred across. */
+const span = (top: number, bottom: number): Box => {
+  const height = (bottom - top) * 20, width = (height * 16) / 9;
+  return { x: STAGE_W / 2 - width / 2, y: top * 20, width, height };
+};
 /** The renderers clip to all boxes. */
-const CLIP: Box = { x: -2364, y: -1700, width: 14968, height: 9380 };
+const CLIP: Box = { x: -3220, y: -1700, width: 16680, height: 9380 };
 const END_CARD = 3681;
 /** The stage from its top to 338 px, 16:9: for figures that end in a straight cut a few px under the band. */
 const BUST: Box = { x: -896, y: 0, width: 12032, height: 6768 };
+/** Mystia with her hat and the others in front of the chorus: their arms end at 348 px. */
+const HATS = span(-24, 346);
 /** The shots that do not show `PICTURE`. The movie composes each shot in the band, so a box that goes past the band only
  *  above it puts the figures too low. Under the band the movie has more art than it shows: the figures, grounds and
  *  scenery of many shots go on down to the bottom of the stage. These shots show `CARD`, whose middle is the middle of
  *  the band. Where the art ends sooner, the box ends there. Each box holds the whole band. Where a shot wipes into the
  *  next one, both show the same box, or the box goes over to the new one in `over` ticks. A figure that is higher than
- *  the stage shows `PICTURE`: `BUST` and `CARD` cut its ribbon or its hat at the top. */
+ *  the stage (its ribbon, hat, card or flower) has a box from just above it (`span`) down to the end of its art: with no
+ *  more room above it than it needs, it does not sit low behind the lyric line. */
 const FRAMES: readonly { from: number; to: number; box: Box; over?: number }[] = [
-  { from: 62, to: 95, box: CARD, over: 8 }, // Cirno with ENERGY: at first her ribbon is above the stage
+  { from: 60, to: 61, box: span(-44, 384) }, // Cirno with ENERGY: at first her ribbon is above the stage
+  { from: 62, to: 95, box: CARD, over: 5 },
   { from: 215, to: 493, box: BUST, over: 12 }, // Cirno and the 9s
   { from: 815, to: 1245, box: BUST }, // the chorus
-  { from: 1246, to: 1321, box: PICTURE, over: 12 }, // Mystia and the others in front: her hat is high
+  { from: 1246, to: 1321, box: HATS, over: 12 }, // Mystia and the others in front: her hat is high
   { from: 1322, to: 1433, box: BUST, over: 14 }, // the fan of Yuyuko, Sakuya with her knife
   { from: 1434, to: 1455, box: { ...PICTURE, y: -600 } }, // the legs of Sakuya, down to her shoes
   { from: 1479, to: 1532, box: BUST }, // the roses
   { from: 1554, to: 1613, box: CARD }, // Reimu and Cirno over the lake
   { from: 1614, to: 1691, box: BUST }, // Patchouli, the brain of Cirno
-  { from: 1692, to: 1715, box: TALL }, // Cirno holds her card up high
-  { from: 1716, to: 1731, box: BUST }, // the lake
+  { from: 1692, to: 1713, box: span(-85, 384) }, // Cirno holds her card up high
+  { from: 1714, to: 1731, box: BUST, over: 2 }, // Reimu and Marisa come in, the lake
   { from: 1824, to: 1851, box: CARD }, // Cirno among the 9s
   { from: 1914, to: 1933, box: CARD }, // done
   { from: 1934, to: 2032, box: BUST }, // the old picture, the curtain, the room
   { from: 2074, to: 2093, box: CARD }, // the shopping host
   // the rankings, the page of the game screen, Utsuho, Cirno in the spotlight
   { from: 2094, to: 2401, box: BUST },
-  { from: 2402, to: 2474, box: PICTURE, over: 11 }, // her face: her ribbon is above the stage
+  { from: 2402, to: 2474, box: span(-30, 338), over: 11 }, // her face: her ribbon is above the stage
   { from: 2475, to: 2510, box: CARD }, // the test paper
   { from: 2511, to: 2731, box: BUST }, // Cirno with horns, the night with the fence, the sunrise
   { from: 2800, to: 2811, box: CARD }, // the face of Cirno
-  { from: 2858, to: 2891, box: CARD, over: 8 }, // Cirno with ENERGY
+  { from: 2856, to: 2857, box: span(-44, 384) }, // Cirno with ENERGY
+  { from: 2858, to: 2891, box: CARD, over: 5 },
   { from: 2936, to: 2972, box: CARD }, // Marisa, Cirno and Rinnosuke
   { from: 2973, to: 3407, box: BUST }, // the chorus
-  { from: 3408, to: 3530, box: PICTURE, over: 12 }, // Mystia and the others in front, Yuka
-  { from: 3531, to: 3551, box: TALL }, // the face of Yuka
+  { from: 3408, to: 3530, box: HATS, over: 12 }, // Mystia and the others in front, Yuka
+  { from: 3531, to: 3551, box: span(-72, 384) }, // the face of Yuka
   { from: 3552, to: 3612, box: BUST }, // Sakuya and Cirno, the slap
   { from: 3636, to: 3680, box: CARD }, // all of them
   { from: END_CARD, to: Infinity, box: CARD },
@@ -93,14 +101,15 @@ const BAND: Rect = { xmin: TOL, xmax: 10240 - TOL, ymin: 960 + TOL, ymax: 6720 -
 const FAR = 200000;
 /** How far (twips) a shape grows past the edges of the picture. */
 const OVER = 200;
-const STAGE_W = 10240;
 const BAND_TOP = 960;
 const BAND_HEIGHT = 5760;
 /** A text whose top is below this line (twips) is in the lower bar. */
 const BAR_TOP = 6600;
 /** How far the texts of the lower bar move up (twips): into the bottom of the picture, or to its top. */
-const LIFT = 880;
+const LIFT = 800;
 const LIFT_TOP = 7600;
+/** The widest width (px) of an English lyric line that the band has on two lines: here it is one line. */
+const SUB_WIDTH = 640;
 /** The least gap (twips) under the lyric line. */
 const SUB_MARGIN = 130;
 /** The outline of a text drawn `k` times as large. */
@@ -134,7 +143,7 @@ const STRIPES = { chars: [247, 248, 249, 250], period: 10240, k: 2 };
 /** The violet glow across the picture behind the eyes of Yuka (117.7 s): a box of the size of the band (a morph and a
  *  shape) with a gradient, black at its top and bottom. Its edges go out to `to` (twips) and the gradient stays (its
  *  black goes on), so the glow stays at the height of her eyes. */
-const GLOW = { morph: 772, shape: 784, to: { xmin: -2600, xmax: 12840, ymin: -2000 } };
+const GLOW = { morph: 772, shape: 784, to: { xmin: -3400, xmax: 13640, ymin: -2000, ymax: 7900 } };
 /** The scenery that figures stand in front of: the lake (51.8 and 57.3 s) and the night with the moon (85.4 s). It is
  *  `k` times larger about `at` (twips of the shape: the shore, the hills), so the horizon keeps its height behind the
  *  figures, and the sky goes up to `top`. The moon (its glow is path 1, its disc a wide contour of path 2) stays as it
@@ -507,7 +516,7 @@ function longArrows(s: Shape, index: number, k: number): Shape {
 /** The shout of Cirno (2414..2474): "Whoever says idiot is the idiot, you idiot!!" in big letters (root depths `depths`)
  *  beside her torn face. The movie sets them in the white space up to the stage edge; the picture has more white space,
  *  so the words are `k` times larger about their centre `from`, which goes to `to` (twips), its middle. */
-const SHOUT = { from: 2412, to: 2474, depths: [154, 172], k: 1.16, at: [8020, 3840], mid: [9060, 2880] } as const;
+const SHOUT = { from: 2412, to: 2474, depths: [154, 172], k: 1.16, at: [8020, 3840], mid: [8900, 3060] } as const;
 
 /** A move of the points on one line of a shape (`[from, to]`, twips of the shape). */
 type Move = [number, number];
@@ -686,7 +695,7 @@ export default defineMod({
     for (const { char, k, at, top, keep } of SCENERY) put(char, zoomed(shapeOf(doc, char, 'chirumiru wide'), k, at, top, keep));
     {
       const { morph, shape, to } = GLOW;
-      const out = (p: PathData) => mapPath(p, (x, y) => [x === 0 ? to.xmin : x === 10240 ? to.xmax : x, y === BAND_TOP ? to.ymin : y]);
+      const out = (p: PathData) => mapPath(p, (x, y) => [x === 0 ? to.xmin : x === 10240 ? to.xmax : x, y === BAND_TOP ? to.ymin : y === BAND_TOP + BAND_HEIGHT ? to.ymax : y]);
       const m = doc.characters[morph], s = shapeOf(doc, shape, 'chirumiru wide');
       if (m?.kind !== 'morph') throw new Error(`chirumiru wide: character ${morph} is not a morph`);
       put(shape, { ...s, bounds: { ...s.bounds, ...to }, paths: s.paths.map((p) => ({ ...p, path: out(p.path) })) });
@@ -763,6 +772,11 @@ export default defineMod({
     }
     // the Japanese lyric line gets the edge of the English one
     for (const [id, to] of relook(define, doc, LYRICS, SUB, 0.3)) swaps.set(id, to);
+    // the English lyric lines (the `english` mod is before this one) on one line
+    for (const ch of Object.values(doc.characters)) {
+      const one = ch.kind === 'shape' ? oneLine(ch, SUB_WIDTH) : undefined;
+      if (one) swaps.set(ch.id, define(one).id);
+    }
     const depths: number[] = [];
     return (tick, f) => {
       f.swap(swaps);
