@@ -1,5 +1,6 @@
 // The worker of ScanPool (scanpool.ts): keeps the paths it gets, scans fills (scan.ts) and lines (stroker.ts), finds
-// the span runs of a frame (spans.ts), and sends each result back as soon as it is done, its arrays moved, not copied.
+// the span runs of a frame (spans.ts), and sends the results of each message back at once, their arrays moved, not
+// copied.
 import type { PathData } from './format/doc';
 import { scanFill, type ScanFill } from './scan';
 import type { FromWorker, ToWorker } from './scanpool';
@@ -18,6 +19,8 @@ addEventListener('message', (e: MessageEvent<ToWorker>) => {
   }
   if (forget) for (const k of [...paths.keys()]) if (k.startsWith(forget)) paths.delete(k);
   for (const [name, p, end] of e.data.paths) paths.set(name, [p, end]);
+  if (!jobs.length) return;
+  const fills: [string, ScanFill][] = [];
   for (const j of jobs) {
     const [p, end] = paths.get(j.path)!;
     let fill: ScanFill;
@@ -29,6 +32,7 @@ addEventListener('message', (e: MessageEvent<ToWorker>) => {
       st.stroke(p, end, j.r, j.m, j.t, j.shape, j.pen);
       fill = st.edges.fill(true);
     }
-    postMessage({ key: j.key, fill } satisfies FromWorker, { transfer: [fill.rects.buffer] });
+    fills.push([j.key, fill]);
   }
+  postMessage({ fills } satisfies FromWorker, { transfer: fills.map(([, f]) => f.rects.buffer) });
 });

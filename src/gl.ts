@@ -23,17 +23,27 @@ export const QUAD = positions(new Float32Array([0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0,
  *  then top right, bottom right, bottom left. */
 const CORNERS = new Float32Array([0, 0, 1, 0, 0, 1, 1, 0, 1, 1, 0, 1]);
 
-/** A geometry of the rectangles `rects` (x0, y0, x1, y1 each, one instance each) for VERT_RECT, with `colours` (4 bytes
- *  each) for VERT_RUN. Each geometry has its own corner buffer: a disposed geometry deletes the buffers of its
- *  attributes. */
-export function rectGeometry(rects: Float32Array, colours?: Uint8Array): THREE.InstancedBufferGeometry {
+/** The corners and the bounds of every geometry of rectangles: one buffer on the GPU for all (`dropRects`). */
+const CORNER_ATTR = new THREE.BufferAttribute(CORNERS, 2);
+const NO_BOUNDS = new THREE.Sphere();
+
+/** A geometry of the rectangles `rects` (x0, y0, x1, y1 each, one instance each) for VERT_RECT. Give it back with
+ *  `dropRects`. */
+export function rectGeometry(rects: Float32Array): THREE.InstancedBufferGeometry {
   const g = new THREE.InstancedBufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(CORNERS, 2));
+  g.setAttribute('position', CORNER_ATTR);
   g.setAttribute('rect', new THREE.InstancedBufferAttribute(rects, 4));
-  if (colours) g.setAttribute('color', new THREE.InstancedBufferAttribute(colours, 4, true));
   g.instanceCount = rects.length / 4;
-  g.boundingSphere = new THREE.Sphere();
+  g.boundingSphere = NO_BOUNDS;
   return g;
+}
+
+/** Disposes geometry `g` (of `rectGeometry`). three deletes the buffers of the attributes that a disposed geometry
+ *  has, so the shared corners leave it meanwhile. A queued draw can still use `g`: three then makes its buffer again. */
+export function dropRects(g: THREE.BufferGeometry) {
+  g.deleteAttribute('position');
+  g.dispose();
+  g.setAttribute('position', CORNER_ATTR);
 }
 
 /** Sets the world matrix of `mesh` to the 2D matrix `m`. */
@@ -88,7 +98,7 @@ export class Pool {
     return d;
   }
   reset() { this.n = 0; }
-  dispose() { for (const d of this.items) { d.mat.dispose(); if (this.owns) d.mesh.geometry.dispose(); } }
+  dispose() { for (const d of this.items) { d.mat.dispose(); if (this.owns) dropRects(d.mesh.geometry); } }
 }
 
 /** Writes `n` rectangles `rects` (x0, y0, x1, y1) into the geometry of draw `d` of a pool that owns its geometry. A
@@ -99,7 +109,7 @@ export function upload(d: Draw, n: number, cap: number, rects: Float32Array) {
   let g: THREE.InstancedBufferGeometry;
   if (old instanceof THREE.InstancedBufferGeometry && p && p.count >= n) g = old;
   else {
-    old.dispose();
+    dropRects(old);
     while (cap < n) cap *= 2;
     g = rectGeometry(new Float32Array(cap * 4));
     d.mesh.geometry = g;
@@ -111,19 +121,57 @@ export function upload(d: Draw, n: number, cap: number, rects: Float32Array) {
 }
 
 /** Sends the first `n` numbers of attribute `a` to the GPU at its next draw. */
-function send(a: THREE.BufferAttribute, n: number) {
+function send(a: THREE.BufferAttribute | THREE.InterleavedBuffer, n: number) {
   a.setUsage(THREE.DynamicDrawUsage);
   a.clearUpdateRanges();
   a.addUpdateRange(0, n);
   a.needsUpdate = true;
 }
 
-/** Sends the first `n` rectangles and colours of geometry `g` (`rectGeometry` with colours), written in place into
- *  its arrays, to the GPU at its next draw. */
-export function sendRects(g: THREE.InstancedBufferGeometry, n: number) {
-  send(g.getAttribute('rect') as THREE.BufferAttribute, n * 4);
-  send(g.getAttribute('color') as THREE.BufferAttribute, n * 4);
-  g.instanceCount = n;
+/** The rectangles and colours of all runs of one flush, in one buffer pair (VERT_RUN): they go to the GPU in one upload,
+ *  and each run draws its part through a geometry of its own. An upload costs time for its call, also a small one: most
+ *  in Firefox, where each WebGL call with data goes to another process. */
+export class RunBuffer {
+  private rects: THREE.InstancedInterleavedBuffer;
+  private colours: THREE.InstancedInterleavedBuffer;
+  private words: Uint32Array;
+  private geos: { g: THREE.InstancedBufferGeometry; from: number }[] = [];
+  /** `size`: the most rectangles it holds. */
+  constructor(readonly size: number) {
+    const bytes = new Uint8Array(4 * size);
+    this.words = new Uint32Array(bytes.buffer);
+    this.rects = new THREE.InstancedInterleavedBuffer(new Float32Array(4 * size), 4);
+    this.colours = new THREE.InstancedInterleavedBuffer(bytes, 4);
+  }
+  /** Takes rectangles (x0, y0, x1, y1) and colours (r, g, b, a bytes, one word each), sent at the next draw. */
+  set(rects: Float32Array, words: Uint32Array) {
+    this.rects.array.set(rects);
+    this.words.set(words);
+    send(this.rects, rects.length);
+    send(this.colours, words.length * 4);
+  }
+  /** The geometry of run `k` of the flush: `n` rectangles from rectangle `from` on. Run 0 starts at 0. */
+  part(k: number, from: number, n: number): THREE.InstancedBufferGeometry {
+    let e = this.geos[k];
+    if (!e) {
+      const g = new THREE.InstancedBufferGeometry();
+      g.setAttribute('position', CORNER_ATTR);
+      g.boundingSphere = NO_BOUNDS;
+      this.geos[k] = e = { g, from: -1 };
+    }
+    if (e.from !== from) {
+      // new attributes: three sets the pointers again only for another attribute
+      e.g.setAttribute('rect', new THREE.InterleavedBufferAttribute(this.rects, 4, from * 4));
+      e.g.setAttribute('color', new THREE.InterleavedBufferAttribute(this.colours, 4, from * 4, true));
+      e.from = from;
+    }
+    e.g.instanceCount = n;
+    return e.g;
+  }
+  dispose() {
+    for (const { g } of this.geos) dropRects(g);
+    this.geos = [];
+  }
 }
 
 /** `t` sampled at the nearest texel, as it is stored: no flip, no mipmaps. */

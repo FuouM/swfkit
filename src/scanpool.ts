@@ -26,20 +26,30 @@ export interface ToWorker {
   runs?: { key: string; pack: SpanPack };
 }
 
-/** A message from a worker: the result of one job, a scan or the span runs of a frame (`SpanRuns.float`). */
-export type FromWorker = { key: string } & ({ fill: ScanFill } | { float: Uint8Array });
+/** A message from a worker, one for each message to it with work: the results of its scans by key, or the span runs of
+ *  a frame (`SpanRuns.float`). */
+export type FromWorker = { fills: [string, ScanFill][] } | { key: string; float: Uint8Array };
 
 interface Slot {
   worker: Worker;
   /** The path names this worker has. */
   has: Set<string>;
-  /** Jobs sent and not back yet. */
+  /** The work of each message sent and not back yet, in order, and its sum (`workOf`; a span run job: 1). */
+  sent: number[];
   busy: number;
 }
 
-/** Scan jobs a worker holds at most. Enough that it keeps working while a long frame holds up the main thread (which
- *  sends the next jobs), few enough that a slow job holds up only a few others. */
-const IN_FLIGHT = 8;
+/** The work of a scan, about the numbers of its path: a line has two sides, joins and caps. */
+const workOf = (job: ScanJob, path: PathData) => 64 + path.length * (job.kind === 'line' ? 4 : 1);
+/** The work of one message to a scan worker. Each message costs both threads time, so small scans go together. */
+const MESSAGE_WORK = 1 << 13;
+/** The work a scan worker holds (it gets no more messages from there on): some tens of ms. Enough that it keeps
+ *  working while a long frame holds up the main thread, which sends the next jobs. Jobs still in the queue can be
+ *  left out when a frame did them itself (`drop`). */
+const WORKER_WORK = 1 << 17;
+
+/** A scan that waits or is out. */
+interface Waiting { job: ScanJob; get: () => [PathData, PathData?]; done: (fill: ScanFill) => void }
 
 /** Workers that scan fill paths, and workers that find span runs (made at the first `spans`: a span run job takes
  *  tens of ms, and scans must not wait behind it). Jobs wait in a queue in the order they came and go to the next
@@ -47,11 +57,13 @@ const IN_FLIGHT = 8;
 export class ScanPool {
   private slots: Slot[] = [];
   private spanSlots: Slot[] = [];
-  private scanQueue: { job: ScanJob; get: () => [PathData, PathData?] }[] = [];
+  private scanQueue: Waiting[] = [];
   private spanQueue: ToWorker[] = [];
   private docs = new WeakMap<object, number>();
   private nextDoc = 0;
-  private done = new Map<string, (r: FromWorker) => void>();
+  /** The scans that wait or are out, and the span runs that are out, by key. */
+  private scans = new Map<string, Waiting>();
+  private runs = new Map<string, (float: Uint8Array) => void>();
 
   /** `size` scan workers (default: the cores less four, 1 to 6) and `spanSize` span run workers (default: a quarter
    *  of the cores, 2 to 4: a frame with many layers takes one of them for tens of ms). */
@@ -64,18 +76,24 @@ export class ScanPool {
 
   private slot(pump: () => void): Slot {
     const worker = new Worker(new URL('./scanworker.ts', import.meta.url), { type: 'module' });
-    const slot: Slot = { worker, has: new Set(), busy: 0 };
+    const slot: Slot = { worker, has: new Set(), sent: [], busy: 0 };
     worker.addEventListener('message', (e: MessageEvent<FromWorker>) => {
-      slot.busy--;
-      const f = this.done.get(e.data.key);
-      this.done.delete(e.data.key);
-      f?.(e.data);
+      slot.busy -= slot.sent.shift() ?? 0;
+      const r = e.data;
+      if ('float' in r) {
+        this.runs.get(r.key)?.(r.float);
+        this.runs.delete(r.key);
+      } else for (const [key, fill] of r.fills) {
+        const w = this.scans.get(key);
+        this.scans.delete(key);
+        w?.done(fill);
+      }
       pump();
     });
     return slot;
   }
 
-  /** The free worker with the fewest jobs, or null. */
+  /** The worker with the least work, or null: each has `most` or more. */
   private free(slots: Slot[], most: number): Slot | null {
     let best: Slot | null = null;
     for (const s of slots) if (s.busy < most && (!best || s.busy < best.busy)) best = s;
@@ -86,15 +104,24 @@ export class ScanPool {
   private pumpScans() {
     const q = this.scanQueue;
     let i = 0;
-    for (let slot = this.free(this.slots, IN_FLIGHT); slot && i < q.length; slot = this.free(this.slots, IN_FLIGHT)) {
-      const { job, get } = q[i++]!;
-      const msg: ToWorker = { paths: [], jobs: [job] };
-      if (!slot.has.has(job.path)) {
-        const [p, end] = get();
-        slot.has.add(job.path);
-        msg.paths.push([job.path, p, end]);
+    for (let slot = this.free(this.slots, WORKER_WORK); slot && i < q.length; slot = this.free(this.slots, WORKER_WORK)) {
+      const msg: ToWorker = { paths: [], jobs: [] };
+      let work = 0;
+      while (i < q.length && work < MESSAGE_WORK) {
+        const w = q[i++]!, { job } = w;
+        // a frame did it itself (`drop`)
+        if (this.scans.get(job.key) !== w) continue;
+        const [p, end] = w.get();
+        if (!slot.has.has(job.path)) {
+          slot.has.add(job.path);
+          msg.paths.push([job.path, p, end]);
+        }
+        msg.jobs.push(job);
+        work += workOf(job, p);
       }
-      slot.busy++;
+      if (!msg.jobs.length) break;
+      slot.sent.push(work);
+      slot.busy += work;
       slot.worker.postMessage(msg);
     }
     q.splice(0, i);
@@ -104,6 +131,7 @@ export class ScanPool {
   private pumpSpans() {
     for (let slot = this.free(this.spanSlots, 2); slot && this.spanQueue.length; slot = this.free(this.spanSlots, 2)) {
       const msg = this.spanQueue.shift()!;
+      slot.sent.push(1);
       slot.busy++;
       slot.worker.postMessage(msg, msg.runs ? [msg.runs.pack.rects.buffer] : []);
     }
@@ -118,7 +146,14 @@ export class ScanPool {
 
   /** True while a scan of `key` (a fill of document `doc`) waits or is out. */
   pending(doc: object, key: string): boolean {
-    return this.done.has(this.prefix(doc) + key);
+    return this.scans.has(this.prefix(doc) + key);
+  }
+
+  /** A frame found the rows `lo` to `hi` - 1 of scan `key` of document `doc` itself: a scan that wants no more rows
+   *  than these is left out. */
+  drop(doc: object, key: string, lo: number, hi: number) {
+    const k = this.prefix(doc) + key, w = this.scans.get(k);
+    if (w && w.job.lo >= lo && w.job.hi <= hi) this.scans.delete(k);
   }
 
   /** Queues scans of fills of document `doc`. Each job names its path (`path`, a name in the document) and gives it
@@ -126,8 +161,9 @@ export class ScanPool {
   run(doc: object, jobs: { job: ScanJob; get: () => [PathData, PathData?] }[], done: (key: string, fill: ScanFill) => void) {
     const pre = this.prefix(doc);
     for (const { job, get } of jobs) {
-      this.scanQueue.push({ job: { ...job, key: pre + job.key, path: pre + job.path }, get });
-      this.done.set(pre + job.key, (r) => { if ('fill' in r) done(job.key, r.fill); });
+      const w: Waiting = { job: { ...job, key: pre + job.key, path: pre + job.path }, get, done: (fill) => done(job.key, fill) };
+      this.scanQueue.push(w);
+      this.scans.set(w.job.key, w);
     }
     this.pumpScans();
   }
@@ -137,7 +173,7 @@ export class ScanPool {
   spans(doc: object, key: string, pack: SpanPack, done: (float: Uint8Array) => void) {
     const pre = this.prefix(doc);
     while (this.spanSlots.length < this.spanSize) this.spanSlots.push(this.slot(() => this.pumpSpans()));
-    this.done.set(pre + key, (r) => { if ('float' in r) done(r.float); });
+    this.runs.set(pre + key, done);
     this.spanQueue.push({ paths: [], jobs: [], runs: { key: pre + key, pack } });
     this.pumpSpans();
   }
@@ -157,7 +193,8 @@ export class ScanPool {
     this.spanSlots = [];
     this.scanQueue = [];
     this.spanQueue = [];
-    this.done.clear();
+    this.scans.clear();
+    this.runs.clear();
   }
 }
 
