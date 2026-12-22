@@ -14,7 +14,7 @@ import { MARKER } from '../fonts/marker';
 import { MINCHO } from '../fonts/mincho';
 import { POP } from '../fonts/pop';
 import { ROUND } from '../fonts/round';
-import { lettering, restyle, type LetterStyle, type Restyle } from '../letter';
+import { joinShapes, lettering, letterShapes, restyle, type LetterStyle, type Restyle } from '../letter';
 import { subtitle } from '../sub';
 import { SUB } from './sub';
 import { children, composer, glow, growBox, inPlace, kid, layout, linesOf, merge, metrics, rect, reveal, revealSteps, row, shapeOf, subset, textOf, type Align } from '../kit';
@@ -70,6 +70,10 @@ interface Reveal {
   colors: Rgba[];
   align?: Align;
   type: Type;
+  /** Big lettering in place of a text: the size of each line as a part of `size`, and the em of a line step (px). */
+  big?: { lineScale: number[]; lead: number };
+  /** The glyphs shake: the glyph object at `depth` has this ty (twips) at rest, and the English text moves as it does. */
+  rest?: number;
 }
 
 /** Text `t` with the weight and the edges of `type`: a shape, or the text itself when it has neither. */
@@ -199,8 +203,8 @@ const REVEALS: Reveal[] = [
   // "Whoever says idiot is the idiot, you idiot!!", in big glyphs that come one by one
   {
     from: 2412, to: 2474, under: [], members: [567, 570, 573, 576, 579, 582, 585, 588, 591, 594, 597, 600, 603, 606, 609, 612, 615, 618, 619],
-    total: 19, depth: 172, area: [6100, 1078, 10150, 6597], en: 'Whoever says\n"idiot" is\nthe idiot,\nyou IDIOT!!', size: 44,
-    colors: [BLACK, BLACK, BLACK, RED], type: SHOUT,
+    total: 19, depth: 172, area: [6100, 1078, 10150, 6597], en: 'Whoever\nsays "idiot"\nis the idiot,\nyou\nIDIOT!!', size: 34,
+    colors: [BLACK, BLACK, BLACK, RED, RED], type: SHOUT, big: { lineScale: [1.15, 1, 1, 1.15, 1.6], lead: 42 }, rest: 1078,
   },
   // "Dawn is right there-" and the cry that cuts it off
   {
@@ -439,9 +443,20 @@ export default defineMod({
     const drawn = composer(define, art);
     const reveals: Ready[] = REVEALS.map((r) => {
       const [x0, y0, x1, y1] = r.area;
+      const ready = { r, members: new Set(r.members), all: new Set([...r.members, ...(r.drop ?? [])]) };
+      if (r.big) {
+        // the line of each letter gives its colour; the letters come one by one, all at the places of the whole text
+        const line = r.en.split('\n').flatMap((l, k) => Array.from(l.replaceAll(' ', ''), () => k));
+        const letters = letterShapes(r.en, {
+          ...r.type, ...r.big, size: r.size, width: (x1 - x0) / 20, x: (x0 + x1) / 40, y: (y0 + y1) / 40, face: r.colors[0]!, faceOf: (i) => r.colors[line[i]!]!,
+        });
+        const steps = Array.from({ length: r.total }, (_, k) =>
+          object({ char: define(joinShapes(letters.slice(0, Math.ceil(((k + 1) / r.total) * letters.length)))).id, depth: r.depth }));
+        return { ...ready, steps };
+      }
       const { t, lines } = layout(r.en, fonts(r.type.font), { xmin: x0, ymin: y0, xmax: x1, ymax: y1 }, r.size, r.align ?? 'center', r.colors, null);
       const steps = revealSteps(t, lines, r.total).map((s) => object({ char: define(typed(s, r.type)).id, depth: r.depth }));
-      return { r, members: new Set(r.members), all: new Set([...r.members, ...(r.drop ?? [])]), steps };
+      return { ...ready, steps };
     });
     return (tick, f) => {
       f.swap(swaps);
@@ -449,7 +464,13 @@ export default defineMod({
       drawn(f);
       if (tick >= UNDER_DONE.from && tick <= UNDER_DONE.to) f.remove({ char: UNDER_DONE.chars });
       // the English text fades and glows as the glyphs do
-      for (const { r, members, all, steps } of reveals) if (tick >= r.from && tick <= r.to) reveal(f, r.under, members, all, steps, true);
+      for (const { r, members, all, steps } of reveals) {
+        if (tick < r.from || tick > r.to) continue;
+        const path = [...r.under, r.depth], glyph = r.rest === undefined ? undefined : f.at(path);
+        const shake = glyph && members.has(glyph.char) ? glyph.matrix.ty - r.rest! : 0;
+        reveal(f, r.under, members, all, steps, true);
+        if (shake) f.edit({ path }, (c) => { c.matrix = { ...c.matrix, ty: c.matrix.ty + shake }; });
+      }
     };
   },
 });

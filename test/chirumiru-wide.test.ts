@@ -19,6 +19,13 @@ describe('the boxes of chirumiru wide', () => {
     }
   });
 
+  test('the figures that are higher than the stage show whole: the box goes up past the top of the stage', () => {
+    // the raised fist, Mystia with her hat (twice), the raised card, the shout, the flower of Yuka
+    for (const [from, to] of [[60, 62], [1258, 1321], [1692, 1715], [2413, 2474], [3420, 3551]] as const) {
+      for (let t = from; t <= to; t++) expect(boxAt(t).y, `tick ${t}`).toBeLessThanOrEqual(-900);
+    }
+  });
+
   test('a box that goes over to a new one does it in small steps', () => {
     for (let t = 214; t < 240; t++) expect(Math.abs(boxAt(t).y - boxAt(t - 1).y)).toBeLessThan(150);
     expect(boxAt(226)).toEqual(boxAt(300));

@@ -29,8 +29,11 @@ import { LYRICS, lyricDepth, SUB } from './sub';
 const PICTURE: Box = { x: -1707, y: -960, width: 13654, height: 7680 };
 /** The shown box of the end card: the stage height, widened to 16:9. */
 const CARD: Box = { x: -1707, y: 0, width: 13654, height: 7680 };
-/** The renderers clip to both boxes. */
-const CLIP: Box = { x: -1707, y: -960, width: 13654, height: 8640 };
+/** A box that goes up to 85 px above the stage, for the card in the hand of Cirno and the flower on the
+ *  head of Yuka in their close ups. */
+const TALL: Box = { x: -2364, y: -1700, width: 14968, height: 8420 };
+/** The renderers clip to all boxes. */
+const CLIP: Box = { x: -2364, y: -1700, width: 14968, height: 9380 };
 const END_CARD = 3681;
 /** The stage from its top to 338 px, 16:9: for figures that end in a straight cut a few px under the band. */
 const BUST: Box = { x: -896, y: 0, width: 12032, height: 6768 };
@@ -38,27 +41,35 @@ const BUST: Box = { x: -896, y: 0, width: 12032, height: 6768 };
  *  above it puts the figures too low. Under the band the movie has more art than it shows: the figures, grounds and
  *  scenery of many shots go on down to the bottom of the stage. These shots show `CARD`, whose middle is the middle of
  *  the band. Where the art ends sooner, the box ends there. Each box holds the whole band. Where a shot wipes into the
- *  next one, both show the same box, or the box goes over to the new one in `over` ticks. */
+ *  next one, both show the same box, or the box goes over to the new one in `over` ticks. A figure that is higher than
+ *  the stage shows `PICTURE`: `BUST` and `CARD` cut its ribbon or its hat at the top. */
 const FRAMES: readonly { from: number; to: number; box: Box; over?: number }[] = [
-  { from: 60, to: 95, box: CARD }, // Cirno with ENERGY
+  { from: 62, to: 95, box: CARD, over: 8 }, // Cirno with ENERGY: at first her ribbon is above the stage
   { from: 215, to: 493, box: BUST, over: 12 }, // Cirno and the 9s
-  { from: 815, to: 1433, box: BUST }, // the chorus, the fan of Yuyuko, Sakuya with her knife
+  { from: 815, to: 1245, box: BUST }, // the chorus
+  { from: 1246, to: 1321, box: PICTURE, over: 12 }, // Mystia and the others in front: her hat is high
+  { from: 1322, to: 1433, box: BUST, over: 14 }, // the fan of Yuyuko, Sakuya with her knife
   { from: 1434, to: 1455, box: { ...PICTURE, y: -600 } }, // the legs of Sakuya, down to her shoes
   { from: 1479, to: 1532, box: BUST }, // the roses
   { from: 1554, to: 1613, box: CARD }, // Reimu and Cirno over the lake
-  { from: 1614, to: 1731, box: BUST }, // Patchouli, the brain of Cirno, Cirno with her card, the lake
+  { from: 1614, to: 1691, box: BUST }, // Patchouli, the brain of Cirno
+  { from: 1692, to: 1715, box: TALL }, // Cirno holds her card up high
+  { from: 1716, to: 1731, box: BUST }, // the lake
   { from: 1824, to: 1851, box: CARD }, // Cirno among the 9s
   { from: 1914, to: 1933, box: CARD }, // done
   { from: 1934, to: 2032, box: BUST }, // the old picture, the curtain, the room
   { from: 2074, to: 2093, box: CARD }, // the shopping host
-  // the rankings, the page of the game screen, Utsuho, Cirno in the spotlight, her face
-  { from: 2094, to: 2474, box: BUST },
+  // the rankings, the page of the game screen, Utsuho, Cirno in the spotlight
+  { from: 2094, to: 2401, box: BUST },
+  { from: 2402, to: 2474, box: PICTURE, over: 11 }, // her face: her ribbon is above the stage
   { from: 2475, to: 2510, box: CARD }, // the test paper
   { from: 2511, to: 2731, box: BUST }, // Cirno with horns, the night with the fence, the sunrise
   { from: 2800, to: 2811, box: CARD }, // the face of Cirno
-  { from: 2856, to: 2891, box: CARD }, // Cirno with ENERGY
+  { from: 2858, to: 2891, box: CARD, over: 8 }, // Cirno with ENERGY
   { from: 2936, to: 2972, box: CARD }, // Marisa, Cirno and Rinnosuke
-  { from: 2973, to: 3530, box: BUST }, // the chorus, Yuuka
+  { from: 2973, to: 3407, box: BUST }, // the chorus
+  { from: 3408, to: 3530, box: PICTURE, over: 12 }, // Mystia and the others in front, Yuka
+  { from: 3531, to: 3551, box: TALL }, // the face of Yuka
   { from: 3552, to: 3612, box: BUST }, // Sakuya and Cirno, the slap
   { from: 3636, to: 3680, box: CARD }, // all of them
   { from: END_CARD, to: Infinity, box: CARD },
@@ -123,7 +134,7 @@ const STRIPES = { chars: [247, 248, 249, 250], period: 10240, k: 2 };
 /** The violet glow across the picture behind the eyes of Yuka (117.7 s): a box of the size of the band (a morph and a
  *  shape) with a gradient, black at its top and bottom. Its edges go out to `to` (twips) and the gradient stays (its
  *  black goes on), so the glow stays at the height of her eyes. */
-const GLOW = { morph: 772, shape: 784, to: { xmin: -2000, xmax: 12240, ymin: -1300 } };
+const GLOW = { morph: 772, shape: 784, to: { xmin: -2600, xmax: 12840, ymin: -2000 } };
 /** The scenery that figures stand in front of: the lake (51.8 and 57.3 s) and the night with the moon (85.4 s). It is
  *  `k` times larger about `at` (twips of the shape: the shore, the hills), so the horizon keeps its height behind the
  *  figures, and the sky goes up to `top`. The moon (its glow is path 1, its disc a wide contour of path 2) stays as it
@@ -492,6 +503,11 @@ function longArrows(s: Shape, index: number, k: number): Shape {
   }
   return mapShape(s, (x, y) => to.get(`${x},${y}`) ?? [x, y], (p) => p === index);
 }
+
+/** The shout of Cirno (2414..2474): "Whoever says idiot is the idiot, you idiot!!" in big letters (root depths `depths`)
+ *  beside her torn face. The movie sets them in the white space up to the stage edge; the picture has more white space,
+ *  so the words are `k` times larger about their centre `from`, which goes to `to` (twips), its middle. */
+const SHOUT = { from: 2412, to: 2474, depths: [154, 172], k: 1.16, at: [8020, 3840], mid: [9060, 2880] } as const;
 
 /** A move of the points on one line of a shape (`[from, to]`, twips of the shape). */
 type Move = [number, number];
@@ -868,6 +884,13 @@ export default defineMod({
       find(f.root, IDENTITY, [], shown);
       for (const path of shut) f.edit({ path }, (c) => { c.matrix = { ...c.matrix, ty: c.matrix.ty + FAR }; });
       for (const g of grown) f.edit({ path: g.path }, (c) => { c.matrix = g.matrix; });
+      if (tick >= SHOUT.from && tick <= SHOUT.to) {
+        const { depths: [lo, hi], k, at: [ax, ay], mid: [mx, my] } = SHOUT;
+        const place: Matrix = { a: k, b: 0, c: 0, d: k, tx: mx - k * ax, ty: my - k * ay };
+        for (const c of f.root.children.values()) if (c.depth >= lo && c.depth <= hi) depths.push(c.depth);
+        for (const d of depths) f.edit({ path: [d] }, (c) => { c.matrix = mul(place, c.matrix); });
+        depths.length = 0;
+      }
       const centred = CENTRED.find((c) => tick >= c.from && tick <= c.to);
       if (centred) {
         const [lo, hi] = centred.depths;
