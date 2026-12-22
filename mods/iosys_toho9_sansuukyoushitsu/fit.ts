@@ -32,6 +32,9 @@ const STRIP_START = 8749;
 const STRIP_SPEED = 6619 / 14;
 const STRIP_WRAP = 3 * 2199;
 
+/** Is `tick` in a chorus, with the strips on screen? */
+export const inChorus = (tick: number): boolean => STRIP_RANGES.some(([a, b]) => tick >= a && tick <= b);
+
 /** Moves the strips of the chorus at a steady speed (see `STRIP`). */
 export function smoothStrips(tick: number, f: ModFrame) {
   const r = STRIP_RANGES.find(([a, b]) => tick >= a && tick <= b);
