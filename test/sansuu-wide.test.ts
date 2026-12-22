@@ -1,0 +1,57 @@
+// The 16:9 mod of Cirno's Perfect Math Class, on a small movie with the shapes and depths that it names: objects that
+// the movie shows only on its stage go on to the edge of the 16:9 box, and the lyric line stays over the band of the
+// chorus also when another mod put its own shape in place of the band.
+import { expect, test } from 'bun:test';
+import wide from '../mods/iosys_toho9_sansuukyoushitsu/wide';
+import type { DocCharacter, Frame, PlaceOp, Shape, SwfDoc } from '../src/format/doc';
+import { defineMod, modPlayback } from '../src/mod';
+
+const box = (id: number, w: number, h: number, paths = 1): Shape => ({
+  kind: 'shape', id, bounds: { xmin: 0, xmax: w, ymin: 0, ymax: h }, lines: [],
+  fills: Array.from({ length: paths }, () => ({ type: 'solid' as const, color: [90, 90, 90, 255] as [number, number, number, number] })),
+  paths: Array.from({ length: paths }, (_, style) => ({ kind: 'fill' as const, style, path: [0, 0, 0, 1, w, 0, 1, w, h, 1, 0, h, 1, 0, 0] })),
+});
+
+const SPEED = 108;
+
+/** A movie whose object at depth 123 first shows at frame 336 and then moves right, and whose lyric (depth 241) and
+ *  band (depth 110) show from frame 661. */
+function movie(): SwfDoc {
+  const at = (tx: number) => ({ a: 1, b: 0, c: 0, d: 1, tx, ty: 0 });
+  const place = (depth: number, char: number | undefined, tx: number): PlaceOp => ({ op: 'place', depth, move: char === undefined, ...(char === undefined ? {} : { char }), matrix: at(tx) });
+  const frames: Frame[] = Array.from({ length: 700 }, (_, f) => ({
+    ops: [
+      ...(f === 336 ? [place(123, 112, -3000)] : []),
+      ...(f > 336 ? [place(123, undefined, -3000 + (f - 336) * SPEED)] : []),
+      ...(f === 661 ? [place(110, 259, 0), place(241, 5, 0)] : []),
+    ],
+  }));
+  const characters: Record<number, DocCharacter> = {};
+  for (const c of [box(5, 100, 100), box(41, 900, 900), box(112, 100, 100), box(259, 100, 100), box(639, 7300, 4620, 6)]) characters[c.id] = c;
+  return {
+    v: 1, source: { file: 't', sha256: '' }, swfVersion: 8, stage: { x: 0, y: 0, width: 9600, height: 7200 }, fps: 30, frameCount: 700,
+    background: [0, 0, 0, 255], symbols: {}, skipped: {}, warnings: [], scripts: {}, characters, root: { frames },
+  };
+}
+
+test('an object that appears at the edge of the stage comes in from the side', () => {
+  const p = modPlayback(movie(), [wide]).player;
+  const x = (tick: number) => p.at(tick).children.get(tick < 336 ? 123.01 : 123)?.matrix.tx;
+  expect(x(326)).toBeUndefined();
+  for (let tick = 327; tick < 340; tick++) expect(x(tick)).toBe(-3000 + (tick - 336) * SPEED);
+});
+
+test('the lyric line is over the band of the chorus, also when a mod changes the shape of the band', () => {
+  const other = defineMod({
+    id: 'other', title: 'other', movie: 't',
+    load: (define) => {
+      const id = define(box(0, 50, 50)).id;
+      return (_tick, f) => f.edit({ char: 259 }, (c) => { c.char = id; });
+    },
+  });
+  for (const mods of [[wide], [other, wide]]) {
+    const root = modPlayback(movie(), mods).player.at(690);
+    expect(root.children.get(241)!.matrix.ty).toBe(-1180);
+    expect(root.children.get(109.75)!.matrix.tx).toBeLessThan(root.children.get(110)!.matrix.tx);
+  }
+});

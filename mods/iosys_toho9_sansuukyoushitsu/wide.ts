@@ -5,16 +5,18 @@
 // Where a caption of the picture is at the bottom, the caption moves up a little.
 // Most backgrounds end some px outside the stage: on each tick the mod stretches the background (the lowest large
 // shape of the root, and the layers of its size over it) just enough to fill the 16:9 box, so the art goes on without
-// a seam. The plaid of the bus shots repeats at its own period instead. Flashes and fades (one solid fill as wide as
-// the stage) grow to the 16:9 box. The band of "◎バカ" scrolls to the left and starts at the left edge of the stage
-// on some ticks: a copy of the band one band width to the left fills the strip. Objects that fly in or out pass
-// through the sides as they move: the movie keeps no object still in the side strips.
+// a seam. The plaid of the bus shots repeats at its own period instead, and sides.ts completes the forest behind Suwako
+// and the wall with the octagonal window. Flashes and fades (one solid fill as wide as the stage) grow to the 16:9 box.
+// The band of "◎バカ" scrolls to the left and starts at the left edge of the stage on some ticks: a copy of the band one
+// band width to the left fills the strip. Objects that the movie drops or first shows at the edge of its stage go on to
+// the edge of the 16:9 box (sides.ts).
 import type { Matrix, Rect, Shape } from '../../src/format/doc';
 import { box, mul } from '../../src/geom';
 import { defineMod, type Box } from '../../src/mod';
 import type { Instance } from '../../src/play';
 import { pathBox } from '../kit';
-import { blankLoader, smoothStrips } from './fit';
+import { blankLoader, inChorus, smoothStrips } from './fit';
+import { sides } from './sides';
 
 /** The 16:9 box around the picture (twips): the height of the picture (y 23..336 px), 38 px more on each side. */
 const WIDE: Box = { x: -764, y: 460, width: 11128, height: 6260 };
@@ -28,10 +30,17 @@ const BARS = 240, COVER = 242, SWITCH = 259;
 const LYRIC = 241;
 /** The move of the lyric line from the lower bar into the bottom of the picture, and above the band (twips). */
 const LIFT = -460, OVER_BAND = -1180;
-/** The band of "◎バカ" (shape id) and its width: 8 times the period of its pattern (twips, in the space of the shape). */
-const BAND = 259, BAND_WIDTH = 8 * 2199;
+/** The two bands of "◎バカ" in each chorus (root depths) and their width: 8 times the period of the pattern (twips, in
+ *  the space of the shape). By depth: the `english` mod puts its own shapes in their place, at and just over it. */
+const BANDS: ReadonlySet<number> = new Set([110, 118, 231, 239]), BAND_WIDTH = 8 * 2199;
 /** The plaid of the bus shots (shape id) and the period of its pattern (twips, in the space of the shape). */
 const PLAID = 525, PLAID_PERIOD = 3291;
+/** Backgrounds that already fill the box, or that sides.ts completes (shape ids): the garden, whose lower part is
+ *  behind the floor, the wall with the octagonal window, and the forest behind Suwako in colour and in grey. */
+const WHOLE: ReadonlySet<number> = new Set([728, 639, 873, 926]);
+/** The turned blue rays of the chorus (shape id) and the least growth that fills the box on every tick: the rays shake,
+ *  and a growth of its own on each tick would make them pump. */
+const RAYS = 242, RAYS_GROWTH = 1.082;
 /** A shape at least this wide (twips) can be the background or a flash. */
 const BACKGROUND = 8000;
 /** A layer with a box this near to that of the background (twips, at each edge) is a part of the background. */
@@ -42,14 +51,19 @@ const EDGE = 600;
 const GROW: Matrix = { a: 1.5, b: 0, c: 0, d: 1.5, tx: -2400, ty: -1800 };
 
 /** Captions at the bottom of the picture that move up over the lyric line: the ticks, the root depths of their
- *  objects and the move (twips). */
-const CAPTIONS: readonly { from: number; to: number; depths: readonly number[]; dy: number }[] = [
+ *  objects (with the labels that the `english` mod adds just over them) and the move (twips). With `scale` they also
+ *  shrink about the middle of the stage at the height `top` (twips). */
+const CAPTIONS: readonly { from: number; to: number; depths: readonly number[]; dy: number; scale?: number; top?: number }[] = [
   // "LAST STAGE BOSS"
   { from: 493, to: 571, depths: [17], dy: -440 },
-  // "TOP / Cloud Nine": the two English lines that take the place of the sign
-  { from: 623, to: 659, depths: [27.5, 27.51], dy: -200 },
+  // "天才" and "秀才" ("Genius" and "Prodigy")
+  { from: 573, to: 616, depths: [35, 36], dy: -140 },
+  // "有頂天" ("Cloud Nine")
+  { from: 617, to: 659, depths: [27], dy: -200 },
   // the answer box of the bus problem: the box, its letter and "0 people"
-  { from: 1825, to: 1885, depths: [15, 15.5, 16], dy: -260 },
+  { from: 1825, to: 1885, depths: [15, 16], dy: -260 },
+  // "決着 / KNOCK OUT"
+  { from: 2946, to: 2959, depths: [43, 44, 45], dy: -60, scale: 0.93, top: 500 },
 ];
 
 /** A large shape of the root: its object, its bounds and the box where its art is whole (twips, in the space of the
@@ -90,6 +104,7 @@ export default defineMod({
   load: (define, doc) => {
     const wholes = new Map<number, Rect>();
     const loader = blankLoader(define);
+    const more = sides(define, doc);
     return (tick, f) => {
       loader(tick, f);
       smoothStrips(tick, f);
@@ -101,7 +116,7 @@ export default defineMod({
       const flashes: number[] = [];
       const bands: Instance[] = [];
       for (const c of f.root.children.values()) {
-        if (c.char === BAND) bands.push(c);
+        if (inChorus(tick) && BANDS.has(Math.floor(c.depth))) { bands.push(c); continue; }
         const ch = doc.characters[c.char];
         if (ch?.kind !== 'shape' || !c.visible || c.clip !== undefined) continue;
         const b = box(c.matrix, ch.bounds);
@@ -117,14 +132,19 @@ export default defineMod({
       f.edit({ path: [LYRIC] }, (c) => { c.matrix = { ...c.matrix, ty: c.matrix.ty + lift }; });
       for (const s of CAPTIONS) {
         if (tick < s.from || tick > s.to) continue;
-        for (const d of s.depths) f.edit({ path: [d] }, (c) => { c.matrix = mul(shift(0, s.dy), c.matrix); });
+        const k = s.scale ?? 1;
+        const place: Matrix = { a: k, b: 0, c: 0, d: k, tx: 4800 * (1 - k), ty: (s.top ?? 0) * (1 - k) + s.dy };
+        for (const d of [...f.root.children.keys()]) {
+          if (s.depths.includes(Math.floor(d))) f.edit({ path: [d] }, (c) => { c.matrix = mul(place, c.matrix); });
+        }
       }
       // the band one band width to its left: it fills the left strip when the band starts at the edge of the stage
       for (const c of bands) {
-        f.add({ ...c, depth: c.depth - 0.5, matrix: mul(c.matrix, shift(-BAND_WIDTH, 0)), key: `${c.key}:wide`, cache: undefined, dirty: undefined }, []);
+        f.add({ ...c, depth: c.depth - 0.25, matrix: mul(c.matrix, shift(-BAND_WIDTH, 0)), key: `${c.key}:wide`, cache: undefined, dirty: undefined }, []);
       }
       for (const d of flashes) if (d !== bg?.c.depth) f.edit({ path: [d] }, (c) => { c.matrix = mul(GROW, c.matrix); });
-      if (!bg) return;
+      more(tick, f);
+      if (!bg || WHOLE.has(bg.c.char)) return;
       const base = bg.c;
       if (base.char === PLAID) {
         // copies of the plaid a whole number of periods to each side, under it
@@ -142,7 +162,7 @@ export default defineMod({
       if (m.b !== 0 || m.c !== 0) {
         const w = wholes.get(base.char)!, cx = (w.xmin + w.xmax) / 2, cy = (w.ymin + w.ymax) / 2;
         const det = m.a * m.d - m.b * m.c;
-        let k = 1;
+        let k = base.char === RAYS ? RAYS_GROWTH : 1;
         for (const [X, Y] of [[FILL.xmin, FILL.ymin], [FILL.xmax, FILL.ymin], [FILL.xmin, FILL.ymax], [FILL.xmax, FILL.ymax]] as const) {
           const x = ((X - m.tx) * m.d - (Y - m.ty) * m.c) / det, y = ((Y - m.ty) * m.a - (X - m.tx) * m.b) / det;
           k = Math.max(k, Math.abs(x - cx) / ((w.xmax - w.xmin) / 2), Math.abs(y - cy) / ((w.ymax - w.ymin) / 2));
