@@ -1,9 +1,9 @@
 /* The player page (index.html), laid out as pve's movie page (app/src/ui/styles/swf.css) with the frame of pve's player
-   (app/site/player.css): SoulWindow, the page tokens, the transport (controls.css), then the page's own rules. */
+   (app/site/player.css): SoulWindow (its .daw-player is the frame and the transport), the page tokens, then the page's
+   own rules. */
 @import 'soulwindow/css';
 @import 'soulwindow/css/pro/daw.css';
 @import './tokens.css';
-@import './controls.css';
 
 @layer app {
   /* the page toggles controls with the `hidden` attribute; a SoulWindow rule (layer pro) that sets display must not undo it */
@@ -104,32 +104,9 @@
     flex-direction: column;
   }
 
-  /* ---- the frame: picture on top, transport underneath. Fullscreen takes the frame (controls.css) */
-  .pl-frame {
-    flex: 1 1 auto;
-    min-width: 0;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    background: var(--sys-control-bg);
-  }
-  .pl-view {
-    position: relative;
-    flex: 1 1 auto;
-    min-height: 0;
-    background: var(--swf-picture);
-  }
-  .pl-view {
+  .daw-player-view {
     /* a tap plays or pauses at once: no wait for a double-tap zoom */
     touch-action: manipulation;
-  }
-  /* the drawing buffer has the stage aspect: "contain" shows it whole, with bars of the picture colour */
-  .pl-view canvas {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    object-fit: contain;
   }
   .swf-status {
     position: absolute;
@@ -153,19 +130,9 @@
   .swf-info {
     min-height: 0;
     overflow-y: auto;
-    display: grid;
-    grid-template-columns: max-content 1fr;
-    gap: var(--space-1) var(--space-5);
+    column-gap: var(--space-5);
     margin: var(--space-3);
     font: var(--font-sm) var(--sw-font-mono);
-  }
-  .swf-info dt {
-    color: var(--sys-text-muted);
-  }
-  .swf-info dd {
-    margin: 0;
-    color: var(--sys-text-primary);
-    overflow-wrap: anywhere;
   }
 
   /* ---- the phone layout (data-layout="mobile", SoulWindow's layout switch; sizes in tokens.css): one column that
@@ -181,21 +148,12 @@
     justify-content: flex-end;
     gap: 0 var(--space-2);
   }
-  [data-layout='mobile'] .daw-menu-btn {
-    min-width: var(--swf-target);
-  }
-  [data-layout='mobile'] .daw-menu-pop {
-    max-width: calc(100vw - 16px);
-  }
   /* the keys of the labels, and the menu's Fullscreen (the transport has one) */
   [data-layout='mobile'] .pl-key,
   [data-layout='mobile'] #menu-fullscreen {
     display: none;
   }
-  [data-layout='mobile'] .pl-field {
-    min-height: var(--swf-target);
-  }
-  [data-layout='mobile'] .pl-field input[type='checkbox'] {
+  [data-layout='mobile'] .daw-player-field input[type='checkbox'] {
     width: 20px;
     height: 20px;
   }
@@ -206,7 +164,7 @@
     overscroll-behavior-y: contain;
   }
   /* while the picture fills the screen, the page under it stays put */
-  [data-layout='mobile'] .swf-body:has(.pl-frame.is-full) {
+  [data-layout='mobile'] .swf-body:has(.daw-player.is-full) {
     overflow: hidden;
   }
   [data-layout='mobile'] .swf-main {
@@ -224,13 +182,14 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  [data-layout='mobile'] .pl-view {
+  [data-layout='mobile'] .daw-player-view {
     flex: none;
     /* main.ts sets the stage aspect of the open movie */
     aspect-ratio: var(--swf-aspect, 4 / 3);
     max-height: var(--swf-view-max-h);
   }
-  [data-layout='mobile'] .pl-frame:is(:fullscreen, .is-full) .pl-view {
+  [data-layout='mobile'] .daw-player:is(:fullscreen, .is-full) .daw-player-view {
+    flex: 1 1 100%;
     aspect-ratio: auto;
     max-height: none;
   }
@@ -252,7 +211,7 @@
     max-height: none;
   }
   /* the transport drops its field labels (SoulWindow gives the inputs 16px text, so iOS does not zoom) */
-  [data-layout='mobile'] .pl-field span {
+  [data-layout='mobile'] .daw-player-field span {
     display: none;
   }
   /* a narrow phone: the frame number goes (the seek bar and the time are there), so a row of the transport fits */
