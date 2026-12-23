@@ -8,6 +8,7 @@ import { bench as draw } from './draw';
 import { bench as gpu } from './gpu';
 import { bench as library } from './library';
 import { bench as saffron } from './saffron';
+import { bench as scan } from './scan';
 import type { Bench, BenchNeed } from './types';
 
 const WARMUP = 5;
@@ -40,13 +41,13 @@ async function measure<S>(b: Bench<'none', S>): Promise<number[]> {
 }
 
 /** The benches that need no browser. */
-const CPU = [saffron];
+const CPU = [{ id: saffron.id, times: () => measure(saffron) }, { id: scan.id, times: () => measure(scan) }];
 const browser: { id: string; needs: BenchNeed }[] = [draw, gpu, library];
 const machine = { os: `${platform()} ${release()} ${arch()}`, cpu: cpus()[0]?.model.trim() ?? 'unknown', bun: Bun.version };
 const ts = new Date().toISOString();
 const lines: string[] = [];
 for (const b of CPU) {
-  const times = await measure(b);
+  const times = await b.times();
   console.log(`${b.id}: ${times.map((t) => t.toFixed(3)).join(' ')}`);
   const sorted = [...times].sort((x, y) => x - y);
   const rec: BenchRecord = {

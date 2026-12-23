@@ -18,5 +18,7 @@ jobs:
         run: |
           bunx tsc -p .
           bunx tsc -p site
+      - name: The WebAssembly scanner is up to date
+        run: bun run build:wasm --check
       - name: Test
         run: bun test

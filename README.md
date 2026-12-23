@@ -53,9 +53,10 @@ See [docs/MODS.md](docs/MODS.md).
 - `bun install` installs the dependencies.
 - `bun run typecheck` checks the types of the package (`tsc -p .`) and of the web player and its tools (`tsc -p site`).
 - `bun test` runs the tests.
+- `bun run build:wasm` compiles the scanner `wasm/scan.ts` (AssemblyScript) into `src/scanwasm.ts`. That file is in the repository, so a host needs no build step. A change of a scan rule goes into `src/scan.ts` and `wasm/scan.ts`: `test/scanwasm.test.ts` compares the two.
 - `bun run site:dev` serves the web player on your machine. It plays the movies in `site/public/movies/` (git ignores that folder). To fill it, unpack movie archives there: `bun tools/pages/unpack.ts out/movies/*.zip --titles tools/pages/titles.json`.
 - `bun run site:build` builds the web player into `out/site/`. The environment variable `SITE_BASE` sets its base path (default `/`).
-- `site/perf.html?m=<movie>&mods=<ids>&ticks=a..b` measures the time of each frame at movie speed: CPU, GPU (a timer query) and the sum. It holds the first tick for 1 s (`warm=<s>`), as a paused player does. `workers=0` draws without `ScanAhead`, `raster=0` leaves out the work of the GPU (to measure the CPU alone), `hash=1` gives a hash of each frame (to compare frames with and without workers), `h` sets the frame height (default 1080). The result is JSON in `document.body.dataset.result`.
+- `site/perf.html?m=<movie>&mods=<ids>&ticks=a..b` measures the time of each frame at movie speed: CPU, GPU (a timer query) and the sum. It holds the first tick for 1 s (`warm=<s>`), as a paused player does. `workers=0` draws without `ScanAhead`, `wasm=0` scans in TypeScript (without the workers), `raster=0` leaves out the work of the GPU (to measure the CPU alone), `hash=1` gives a hash of each frame (to compare frames with and without workers), `h` sets the frame height (default 1080). The result is JSON in `document.body.dataset.result`.
 - The workflow CI runs the typecheck and the tests on each push and pull request.
 
 ## Benchmarks
