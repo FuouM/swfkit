@@ -40,8 +40,6 @@ const CLIP: Box = { x: -3220, y: -1700, width: 16680, height: 9380 };
 const END_CARD = 3681;
 /** The stage from its top to 338 px, 16:9: for figures that end in a straight cut a few px under the band. */
 const BUST: Box = { x: -896, y: 0, width: 12032, height: 6768 };
-/** The chorus: from just above the hat of Mystia, who comes in front of it, down to where the figures end. */
-const HATS = span(-24, 338);
 /** The shots that do not show `PICTURE`. The movie composes each shot in the band, so a box that goes past the band only
  *  above it puts the figures too low. Under the band the movie has more art than it shows: the figures, grounds and
  *  scenery of many shots go on down to the bottom of the stage. These shots show `CARD`, whose middle is the middle of
@@ -52,28 +50,47 @@ const HATS = span(-24, 338);
 const FRAMES: readonly { from: number; to: number; box: Box }[] = [
   { from: 60, to: 95, box: CARD }, // Cirno with ENERGY
   { from: 140, to: 493, box: BUST }, // the logo that fades into the 9s, Cirno and the 9s
-  { from: 815, to: 1433, box: HATS }, // the chorus, Mystia in front, the fan of Yuyuko, Sakuya with her knife
+  { from: 815, to: 1433, box: CARD }, // the chorus, Mystia in front, the fan of Yuyuko, Sakuya with her knife
   { from: 1434, to: 1455, box: { ...PICTURE, y: -600 } }, // the legs of Sakuya, down to her shoes
   { from: 1479, to: 1532, box: BUST }, // the roses
   { from: 1554, to: 1613, box: CARD }, // Reimu and Cirno over the lake
   { from: 1614, to: 1691, box: BUST }, // Patchouli, the brain of Cirno
   { from: 1692, to: 1731, box: span(-85, 338) }, // Cirno holds her card up high, Reimu and Marisa come in, the lake
+  { from: 1732, to: 1772, box: CARD }, // Cirno down in the spotlight, Marisa and Reimu
   { from: 1824, to: 1851, box: CARD }, // Cirno among the 9s
   { from: 1914, to: 1933, box: CARD }, // done
   { from: 1934, to: 2032, box: BUST }, // the old picture, the curtain, the room
   { from: 2074, to: 2093, box: CARD }, // the shopping host
-  { from: 2094, to: 2332, box: BUST }, // the rankings, the page of the game screen, Utsuho
-  { from: 2333, to: 2474, box: span(-30, 338) }, // Cirno in the spotlight, her face: her ribbon is above the stage
-  { from: 2475, to: 2510, box: CARD }, // the test paper
-  { from: 2511, to: 2731, box: BUST }, // Cirno with horns, the night with the fence, the sunrise
+  // the rankings, the page of the game screen, Utsuho, Cirno in the spotlight, her face, the test paper, Cirno with horns, the night with the fence, the sunrise
+  { from: 2094, to: 2731, box: CARD },
   { from: 2800, to: 2811, box: CARD }, // the face of Cirno
   { from: 2856, to: 2891, box: CARD }, // Cirno with ENERGY
   { from: 2936, to: 2972, box: CARD }, // Marisa, Cirno and Rinnosuke
-  { from: 2973, to: 3530, box: HATS }, // the chorus, Mystia in front, Yuka
+  { from: 2973, to: 3530, box: CARD }, // the chorus, Mystia in front, Yuka
   { from: 3531, to: 3551, box: span(-72, 384) }, // the face of Yuka
   { from: 3552, to: 3612, box: BUST }, // Sakuya and Cirno, the slap
   { from: 3636, to: 3680, box: CARD }, // all of them
   { from: END_CARD, to: Infinity, box: CARD },
+];
+/** Figures that end in a straight cut under the band, in shots that show `CARD`: whole figures and scenery are there
+ *  too, and those stay where the movie has them, in the middle of the picture. In ticks `from`..`to` the root objects
+ *  of `chars` and those at the depths `depths` (texts: the `english` mod has other characters there) go down by `dy` px,
+ *  so that the cut and the outline round it stay under the picture, also at the ticks when the figures move up. `dx`:
+ *  they go across too (px), so that a cut at their side stays outside the picture. */
+const LOWERED: readonly { from: number; to: number; chars: ReadonlySet<number>; depths?: readonly [number, number]; dy: number; dx?: number }[] = [
+  // the chorus: the four with Mystia (twice), Cirno who drinks, the five who level up, Yuka
+  ...[[815, 1410], [2973, 3530]].map(([from, to]) => ({
+    from: from!, to: to!, dy: 46,
+    chars: new Set([194, 196, 198, 200, 201, 203, 215, 217, 219, 221, 223, 226, 228, 230, 232, 241, 242, 243, 244, 245, 771]),
+  })),
+  { from: 1411, to: 1433, chars: new Set([255]), dy: 46 }, // Sakuya with her knife
+  { from: 1752, to: 1772, chars: new Set([416, 417]), dy: 46 }, // Reimu and Marisa
+  { from: 2094, to: 2332, chars: new Set([494, 517, 526, 536]), dy: 46 }, // Eirin, Cirno at the game screen, Utsuho and Cirno
+  { from: 2401, to: 2474, chars: new Set([549, 550, 559, 560, 562, 563]), dy: 40, dx: -72 }, // the face of Cirno
+  { from: 2511, to: 2568, chars: new Set([665, 678]), dy: 20 }, // Cirno with horns
+  // the night: Kaguya with the box of the dialogue and its text, then the two in front, the box, its text and Cirno
+  { from: 2557, to: 2592, chars: new Set([683, 684]), depths: [159, 159], dy: 46 },
+  { from: 2593, to: 2648, chars: new Set([712]), depths: [154, 173], dy: 46 },
 ];
 /** The box that tick `tick` shows. */
 export function boxAt(tick: number): Box {
@@ -186,7 +203,7 @@ const WORDS: readonly { from: number; to: number; path: number[] }[] = [
  *  middle of its bottom edge, and its top goes from where the movie has it (`top0`, 132 px) to `top1` above the
  *  picture as the top of the movie goes to `end` (41 px). It is also always as wide as the picture. Its clouds end a
  *  little above its bottom, inside the picture: they go down to the bottom (`clouds`, twips of the shape). Twips. */
-const RISE = { from: 1326, to: 1410, path: [185, 3], char: 234, top0: 2640, end: 820, top1: PICTURE.y - 300, clouds: [2920, 3000] as Move };
+const RISE = { from: 1326, to: 1410, path: [185, 3], char: 234, top0: 2640, end: 820, top1: -300, clouds: [2920, 3000] as Move };
 /** The root depth of the note under the picture ("this work is fiction"), and the ticks when the original shows it
  *  (later pictures cover it). */
 const NOTE = 123;
@@ -200,8 +217,8 @@ const MAX_ONE = 1.6;
 /** The fixes of one shot, ticks `from`..`to`. `copies`: a copy of the root object at depth `depth`, moved by `dx` (twips
  *  of the object: its matrix scales them) and `dy` (twips of the root), just above it (with `char`: only an object of
  *  that character). `scale`: the object at `path`
- *  grows by `s` about its registration point, or about point `at` (twips of the object). `lyricTop`: the lyric line goes to the top of the picture (text at the
- *  bottom of the picture). `fill`: a box of one colour over the whole picture at root depth `depth` (a ground under
+ *  grows by `s` about its registration point, or about point `at` (twips of the object). `lyricTop`: up to this tick the lyric line goes to the top of the
+ *  picture (text at the bottom of the picture). It is the last tick of a line: a line never moves while it shows. `fill`: a box of one colour over the whole picture at root depth `depth` (a ground under
  *  art whose own ground ends). `part`: shape `char` keeps only the contours that `keep` accepts (box in the twips of
  *  the shape): a figure that left the stage, but stays in the strips at the sides, goes. `edges`: shape `char` with
  *  the points on some lines moved (`moveEdges`). `push`: the objects of `chars` move across by `dx(tick)` twips.
@@ -218,7 +235,7 @@ interface Shot {
   part?: { char: number; keep: (box: Rect) => boolean };
   copies?: { depth: number; dx: number; dy: number; char?: number }[];
   scale?: Scale | readonly Scale[];
-  lyricTop?: true;
+  lyricTop?: number;
   fill?: { depth: number; color: Rgba };
   tiles?: { path: number[] };
 }
@@ -362,7 +379,7 @@ const ROWS: readonly { from: number; to: number; first: number; depths: readonly
 
 /** The fence at night (86.4..88.2 s: shape 699, and the box 698 that wipes it in) stops 5 px from the stage edges: both
  *  are `k` times as wide about the middle of the stage. */
-const FENCE = { from: 2557, to: 2645, chars: new Set([698, 699]), k: 1.24 };
+const FENCE = { from: 2557, to: 2645, chars: new Set([698, 699]), k: 1.4 };
 
 /** The step (twips) between the copies of the wall of words at 76 s: its width and a space. */
 const WALL_STEP = 10400;
@@ -406,19 +423,19 @@ const SHOTS: readonly Shot[] = [
   // of the two boards grow to the sides, and the frame goes on above the boards.
   // At its end the wall of words behind Utsuho wipes in over it, with its copies
   {
-    from: 2159, to: 2251, lyricTop: true, copies: [-WALL_STEP, WALL_STEP].map((dx) => ({ depth: 135, char: 523, dx, dy: 0 })),
+    from: 2159, to: 2251, lyricTop: 2236, copies: [-WALL_STEP, WALL_STEP].map((dx) => ({ depth: 135, char: 523, dx, dy: 0 })),
     edges: { char: 501, x: [[-5120, -8000], [5120, 8000]], y: [[-3840, -6000]], paths: new Set([0, 9]) },
   },
   // lines of dialogue at the bottom of the picture, on a dark box that stops 7 px from the stage edges: the box goes
   // to the edges of the picture
-  { from: 2557, to: 2645, lyricTop: true, edges: { char: 459, x: [[-5000, -7000], [5000, 7000]], y: [] } },
+  { from: 2557, to: 2645, lyricTop: 2642, edges: { char: 459, x: [[-5000, -7000], [5000, 7000]], y: [] } },
   // the wall of words behind Utsuho (76 s, sprite 523): a block of lines 505 px wide that scrolls up. It is as wide as
   // the stage, so its edges show in the picture: a copy of the block on each side makes the lines go on
   { from: 2252, to: 2325, copies: [{ depth: 128, dx: -WALL_STEP, dy: 0 }, { depth: 128, dx: WALL_STEP, dy: 0 }] },
   { from: 2326, to: 2332, copies: [{ depth: 139, dx: -WALL_STEP, dy: 0 }, { depth: 139, dx: WALL_STEP, dy: 0 }] },
   // the sunrise: the sky is a box with a radial gradient that ends at the top of the band; the box grows (the gradient
   // stays, its last colour fills the new parts)
-  { from: 2646, to: 2731, edges: { char: 714, x: [[-6034, -8000], [6034, 8000]], y: [[-6172, -9000]] } },
+  { from: 2646, to: 2731, fill: { depth: 124.5, color: [0, 0, 0, 255] }, edges: { char: 714, x: [[-6034, -8000], [6034, 8000]], y: [[-6172, -9000]] } },
   // the white ground of the close up of Cirno and of her words: its left part is the white outline of Cirno, which
   // ends; a white box under it fills the picture
   { from: 2412, to: 2474, fill: { depth: 135.5, color: [255, 255, 255, 255] } },
@@ -503,7 +520,18 @@ function longArrows(s: Shape, index: number, k: number): Shape {
 /** The shout of Cirno (2414..2474): "Whoever says idiot is the idiot, you idiot!!" in big letters (root depths `depths`)
  *  beside her torn face. The movie sets them in the white space up to the stage edge; the picture has more white space,
  *  so the words are `k` times larger about their centre `from`, which goes to `to` (twips), its middle. */
-const SHOUT = { from: 2412, to: 2474, depths: [154, 172], k: 1.16, at: [8020, 3840], mid: [8900, 3060] } as const;
+const SHOUT = { from: 2412, to: 2474, depths: [154, 172], k: 1.16, at: [8020, 3840], mid: [8300, 3560] } as const;
+
+/** The white panel with the torn left edge over the face of Cirno (2412..2474): its outline (562) and the panel (563).
+ *  The other edges go far out of the picture. The two corners at the left go out along the last tooth, so that the
+ *  outline keeps its width. Twips of the shapes. */
+const TORN = {
+  chars: [562, 563],
+  move: (x: number, y: number): [number, number] => {
+    const up = y <= -2700, down = y >= 3140;
+    return [x > 7000 ? x + 5000 : up ? x - 1060 : down ? x - 1170 : x, up ? y - 2000 : down ? y + 2000 : y];
+  },
+};
 
 /** A move of the points on one line of a shape (`[from, to]`, twips of the shape). */
 type Move = [number, number];
@@ -752,6 +780,7 @@ export default defineMod({
       const paths = [...s.paths.slice(0, fist.after + 1), ...hands, ...s.paths.slice(fist.after + 1)];
       swaps.set(fist.char, define({ ...s, bounds, paths }).id);
     }
+    for (const char of TORN.chars) swaps.set(char, define(mapShape(shapeOf(doc, char, 'chirumiru wide'), TORN.move)).id);
     const [rx, ry] = RAYS.at;
     for (const char of RAYS.chars) {
       const s = mapShape(shapeOf(doc, char, 'chirumiru wide'), (x, y) => [rx + (x - rx) * RAYS.k, ry + (y - ry) * RAYS.k]);
@@ -766,6 +795,12 @@ export default defineMod({
     }
     const depths: number[] = [];
     return (tick, f) => {
+      for (const l of LOWERED) {
+        if (tick < l.from || tick > l.to) continue;
+        for (const c of f.root.children.values()) if (l.chars.has(c.char) || (l.depths && c.depth >= l.depths[0] && c.depth <= l.depths[1])) depths.push(c.depth);
+        for (const d of depths) f.edit({ path: [d] }, (c) => { c.matrix = { ...c.matrix, tx: c.matrix.tx + (l.dx ?? 0) * 20, ty: c.matrix.ty + l.dy * 20 }; });
+        depths.length = 0;
+      }
       f.swap(swaps);
       const shown = boxAt(tick);
       /** How far the objects of a centred shot move up. */
@@ -803,7 +838,7 @@ export default defineMod({
         if (c.depth !== NOTE && words && c.visible && box(c.matrix, ch.bounds).ymin > BAR_TOP) depths.push(c.depth);
       }
       // (they have the same size and place on the screen in every box)
-      const lift = shot?.lyricTop ? LIFT_TOP : LIFT, k = shown.width / PICTURE.width;
+      const lift = shot?.lyricTop && tick <= shot.lyricTop ? LIFT_TOP : LIFT, k = shown.width / PICTURE.width;
       for (const d of depths) {
         // two lines reach further down than one: they move up more, clear of the edge of the picture
         const c = f.at([d])!, low = box(c.matrix, (doc.characters[c.char] as Shape).bounds).ymax - PICTURE.y - PICTURE.height + SUB_MARGIN;
@@ -914,11 +949,13 @@ export default defineMod({
         const mid = (b.xmin + b.xmax) / 2, half = (b.xmax - b.xmin) / 2;
         const t = Math.min(1, Math.max(0, (RISE.top0 - b.ymin) / (RISE.top0 - RISE.end)));
         const top = b.ymin + (RISE.top1 - b.ymin) * t;
-        const s = Math.max(1, (mid - PICTURE.x) / half, (PICTURE.x + PICTURE.width - mid) / half, (b.ymax - top) / (b.ymax - b.ymin));
+        // its bottom goes under the picture too
+        const low = Math.max(b.ymax, shown.y + shown.height + OVER);
+        const s = Math.max(1, (mid - PICTURE.x) / half, (PICTURE.x + PICTURE.width - mid) / half, (low - top) / (b.ymax - b.ymin));
         const k = 1 - s, px = (r.xmin + r.xmax) / 2, py = r.ymax;
         f.edit({ path: RISE.path }, (c) => {
           c.char = riseClouds;
-          c.matrix = { a: m.a * s, b: m.b * s, c: m.c * s, d: m.d * s, tx: m.tx + (m.a * px + m.c * py) * k, ty: m.ty + (m.b * px + m.d * py) * k };
+          c.matrix = { a: m.a * s, b: m.b * s, c: m.c * s, d: m.d * s, tx: m.tx + (m.a * px + m.c * py) * k, ty: m.ty + (m.b * px + m.d * py) * k + (low - b.ymax) / parent.d };
         });
       }
       const logoAt = tick >= t.from && tick <= t.to ? f.at(t.path) : undefined;
