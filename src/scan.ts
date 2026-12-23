@@ -12,8 +12,12 @@
 //   outline of its pen: its right side runs forward and its left side back, and the samples inside
 //   the outline count by the nonzero winding rule.
 // The result is a list of rectangles of samples (rows that repeat are one rectangle).
+// wasm/scan.ts is the same scanner in AssemblyScript, about twice as fast, with the same bits as a result. It runs when
+// the runtime has WebAssembly SIMD and allows it (scankernel.ts), else the code here does. A change of a rule goes into
+// both files (`bun run build:wasm`); test/scanwasm.test.ts compares them.
 import type { PathData } from './format/doc';
 import { fastLen, fixMul, rintSmall } from './fixed';
+import { kernelEdges, kernelFill } from './scankernel';
 
 const f = Math.fround;
 
@@ -34,6 +38,14 @@ class Crossings {
   lo = -Infinity;
   hi = Infinity;
   cut = false;
+  /** Starts a new set of edges that finds the rows `lo` to `hi` - 1. */
+  clear(lo: number, hi: number) {
+    this.n = 0;
+    this.edges = 0;
+    this.lo = lo;
+    this.hi = hi;
+    this.cut = false;
+  }
   /** Starts an edge of `k` rows from row `top`; returns the index of its first value. */
   edge(top: number, k: number): number {
     if (this.edges === this.tops.length) {
@@ -58,6 +70,9 @@ class Crossings {
   }
 }
 
+/** The crossings of the scan in hand; its buffers stay from call to call. */
+const crossings = new Crossings();
+
 const HALF = 1 << 23;
 
 /** The columns of a straight edge (y0 < y1) for its rows in the window of `c`. */
@@ -70,6 +85,12 @@ function lineRows(c: Crossings, x0: number, y0: number, x1: number, y1: number, 
   const vals = c.vals;
   if (a === y0) vals[o++] = x0 * 2 + h;
   for (let r = Math.max(a, y0 + 1); r < b; r++, o++) vals[o] = rintSmall(f(f(f(r - y0) * slope) + x0)) * 2 + h;
+}
+
+/** A straight edge from (x0, y0) to (x1, y1). */
+function line(c: Crossings, x0: number, y0: number, x1: number, y1: number) {
+  if (y1 > y0) lineRows(c, x0, y0, x1, y1, 1);
+  else if (y1 < y0) lineRows(c, x1, y1, x0, y0, 0);
 }
 
 /** The columns of a curve edge (y0 < y1, control y between them) for its rows in the window of `c`. The steps of the
@@ -131,34 +152,60 @@ function curve(c: Crossings, x0: number, y0: number, cx: number, cy: number, x1:
 
 /** Edges in whole samples and the samples they cover, as the rasteriser of the plugin covers them. */
 export class EdgeScan {
-  private cr = new Crossings();
+  /** The edges since `clear`: 1, x0, y0, x1, y1 (straight) or 2, x0, y0, cx, cy, x1, y1 (a curve). */
+  private ops = new Float64Array(512);
+  private n = 0;
+  private lo = -Infinity;
+  private hi = Infinity;
   /** `wide`: SWF version 8 and up (the edge builder also cuts a curve that is more than 256 samples wide). `ox` is
    *  added to every x of the edges and taken off the result: the plugin rounds the x of a row a half to the even
    *  column of the frame, so an edge in local samples needs the parity of its translation (0 or 1). */
   constructor(readonly wide: boolean, private readonly ox = 0) {}
   /** Starts a new set of edges that finds the rows `lo` to `hi` - 1 only (the rows of the target). */
   clear(lo = -Infinity, hi = Infinity) {
-    const c = this.cr;
-    c.n = 0;
-    c.edges = 0;
-    c.lo = lo;
-    c.hi = hi;
-    c.cut = false;
+    this.n = 0;
+    this.lo = lo;
+    this.hi = hi;
+  }
+  /** Room for one more edge; returns the index of its first number. */
+  private next(size: number): number {
+    const n = this.n;
+    if (n + size > this.ops.length) {
+      const o = new Float64Array(this.ops.length * 2);
+      o.set(this.ops);
+      this.ops = o;
+    }
+    this.n = n + size;
+    return n;
   }
   /** A straight edge from (x0, y0) to (x1, y1). */
   line(x0: number, y0: number, x1: number, y1: number) {
-    const o = this.ox;
-    if (y1 > y0) lineRows(this.cr, x0 + o, y0, x1 + o, y1, 1);
-    else if (y1 < y0) lineRows(this.cr, x1 + o, y1, x0 + o, y0, 0);
+    const i = this.next(5), o = this.ops;
+    o[i] = 1; o[i + 1] = x0; o[i + 2] = y0; o[i + 3] = x1; o[i + 4] = y1;
   }
   /** A curve edge from (x0, y0) by (cx, cy) to (x1, y1), through the edge builder. */
   curve(x0: number, y0: number, cx: number, cy: number, x1: number, y1: number) {
-    const o = this.ox;
-    curve(this.cr, x0 + o, y0, cx + o, cy, x1 + o, y1, this.wide);
+    const i = this.next(7), o = this.ops;
+    o[i] = 2; o[i + 1] = x0; o[i + 2] = y0; o[i + 3] = cx; o[i + 4] = cy; o[i + 5] = x1; o[i + 6] = y1;
   }
   /** The covered samples: by the nonzero winding rule, else by the even-odd rule. */
   fill(nonzero: boolean): ScanFill {
-    return spans(this.cr, nonzero, this.ox);
+    return kernelEdges(this.ops, this.n, nonzero, this.wide, this.ox, this.lo, this.hi) ?? this.fillJs(nonzero);
+  }
+  /** `fill` without WebAssembly. */
+  fillJs(nonzero: boolean): ScanFill {
+    const c = crossings, o = this.ops, ox = this.ox;
+    c.clear(this.lo, this.hi);
+    for (let i = 0; i < this.n;) {
+      if (o[i] === 1) {
+        line(c, o[i + 1]! + ox, o[i + 2]!, o[i + 3]! + ox, o[i + 4]!);
+        i += 5;
+      } else {
+        curve(c, o[i + 1]! + ox, o[i + 2]!, o[i + 3]! + ox, o[i + 4]!, o[i + 5]! + ox, o[i + 6]!, this.wide);
+        i += 7;
+      }
+    }
+    return spans(c, nonzero, ox);
   }
 }
 
@@ -169,9 +216,6 @@ export function midControl(p: PathData, i: number): boolean {
   return p[i] === 2 && p[i + 1]! * 2 === p[i - 2]! + p[i + 3]! && p[i + 2]! * 2 === p[i - 1]! + p[i + 4]!;
 }
 
-/** The scanners of `scanFill` by `wide` and `odd` (wide * 2 + odd), so their buffers stay from call to call. */
-const fillScans: EdgeScan[] = [];
-
 /**
  * The samples that fill `path` (twips; with morph end `end` blended by `ratio`) covers under the linear matrix
  * a, b, c, d (twips to samples, no translation). A translation in whole samples moves the result unchanged when its
@@ -179,8 +223,13 @@ const fillScans: EdgeScan[] = [];
  * and up (the edge builder also cuts a curve that is more than 256 samples wide). Only rows `lo` to `hi` - 1 are found.
  */
 export function scanFill(path: PathData, end: PathData | undefined, ratio: number, a: number, b: number, c: number, d: number, wide: boolean, odd: number, lo = -Infinity, hi = Infinity): ScanFill {
-  const s = (fillScans[+wide * 2 + odd] ??= new EdgeScan(wide, odd));
-  s.clear(lo, hi);
+  return kernelFill(path, end, ratio, a, b, c, d, wide, odd, lo, hi) ?? scanFillJs(path, end, ratio, a, b, c, d, wide, odd, lo, hi);
+}
+
+/** `scanFill` without WebAssembly. */
+export function scanFillJs(path: PathData, end: PathData | undefined, ratio: number, a: number, b: number, c: number, d: number, wide: boolean, odd: number, lo = -Infinity, hi = Infinity): ScanFill {
+  const cr = crossings;
+  cr.clear(lo, hi);
   const e = end && ratio ? end : undefined;
   // a morph: Flash Player takes the points of the start and the end edges to whole samples, then blends them in samples
   // p + (((q - p) * ratio + 0x8000) >> 16)
@@ -194,7 +243,7 @@ export function scanFill(path: PathData, end: PathData | undefined, ratio: numbe
     if (op === 0) { x = X(k + 1); y = Y(k + 1); k += 3; continue; }
     if (op === 1) {
       const nx = X(k + 1), ny = Y(k + 1);
-      s.line(x, y, nx, ny);
+      line(cr, x + odd, y, nx + odd, ny);
       x = nx; y = ny; k += 3;
       continue;
     }
@@ -202,10 +251,10 @@ export function scanFill(path: PathData, end: PathData | undefined, ratio: numbe
     // a morph: the control of each path in samples, then blended
     const ctl = (p: PathData, t: (k: number, p: PathData) => number) => (midControl(p, k) ? (t(k - 2, p) + t(k + 3, p)) >> 1 : t(k + 1, p));
     const cx = e ? mix(ctl(path, T), ctl(e, T)) : X(k + 1), cy = e ? mix(ctl(path, U), ctl(e, U)) : Y(k + 1);
-    s.curve(x, y, cx, cy, nx, ny);
+    curve(cr, x + odd, y, cx + odd, cy, nx + odd, ny, wide);
     x = nx; y = ny; k += 5;
   }
-  return s.fill(false);
+  return spans(cr, false, odd);
 }
 
 /** Growing buffers of `spans`, kept between calls: the edges by first row, the next and the end value of each edge, the

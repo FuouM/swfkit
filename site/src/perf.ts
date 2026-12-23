@@ -3,6 +3,7 @@
 // workers scan the fills of the next tick after each frame (`workers=0`: no workers) and draws at the frame rate of
 // the movie (`pace=0`: each tick as soon as the one before is done).
 // perf.html?m=<movie>&mods=<id,id>&h=<px height>&ticks=<from..to>&workers=<0|1>&pace=<0|1>
+// `wasm=0`: the scans of the page run in TypeScript, not in WebAssembly (those of the workers do not change).
 // `raster=0`: the GPU drops every draw before its px, so the CPU times are those of a fast GPU (no picture, no hash).
 // Per tick: cpu = the time of the draw calls and the prefetch on the CPU (display list, scan, uploads), gpu = the GPU
 // time of the frame (timer query, when the browser has one), sync = the time until the frame is on the screen (a 1 px
@@ -15,6 +16,7 @@ import { SwfGpuRenderer } from '../../src/gpu';
 import { loadSwfMovie } from '../../src/library';
 import { modPlayback } from '../../src/mod';
 import { clipPlayback } from '../../src/play';
+import { useScanKernel } from '../../src/scankernel';
 import { ScanAhead, ScanPool } from '../../src/scanpool';
 import { MODS } from '../../mods/index';
 
@@ -24,6 +26,7 @@ const ids = (q.get('mods') ?? '').split(',').filter(Boolean);
 const height = Number(q.get('h') ?? 1080);
 const workers = q.get('workers') !== '0';
 const pace = q.get('pace') !== '0';
+useScanKernel(q.get('wasm') !== '0');
 const state = document.getElementById('state')!;
 
 const { doc, media } = await loadSwfMovie(`${import.meta.env.BASE_URL}movies/${encodeURIComponent(name)}/`);
