@@ -20,8 +20,8 @@ describe('the boxes of chirumiru wide', () => {
   });
 
   test('the figures that are higher than the stage show whole: the box goes up past the top of the stage', () => {
-    // the top (px) of the raised fist, of Mystia's hat (twice), of the raised card, of the ribbon in the shout, of Yuka's flower
-    for (const [from, to, top] of [[60, 61, -40], [1258, 1321, -20], [1692, 1713, -83], [2413, 2474, -26], [3420, 3530, -20], [3531, 3551, -65]] as const) {
+    // the top (px) of Mystia's hat (twice), of the raised card, of the ribbon in the shout, of Yuka's flower
+    for (const [from, to, top] of [[1258, 1321, -20], [1692, 1731, -83], [2413, 2474, -26], [3420, 3530, -20], [3531, 3551, -65]] as const) {
       for (let t = from; t <= to; t++) {
         const y = boxAt(t).y / 20;
         expect(y, `tick ${t}`).toBeLessThanOrEqual(top);
@@ -31,8 +31,11 @@ describe('the boxes of chirumiru wide', () => {
     }
   });
 
-  test('a box that goes over to a new one does it in small steps', () => {
-    for (let t = 214; t < 240; t++) expect(Math.abs(boxAt(t).y - boxAt(t - 1).y)).toBeLessThan(150);
-    expect(boxAt(226)).toEqual(boxAt(300));
+  test('the mod adds no camera moves: the box changes only where the movie cuts', () => {
+    // the first tick of each shot of the movie where the box may change (seen in the movie without mods)
+    const cuts = [60, 96, 140, 494, 815, 1434, 1456, 1479, 1533, 1554, 1614, 1692, 1732, 1824, 1852, 1914, 1934, 2033, 2074, 2094,
+      2333, 2475, 2511, 2732, 2800, 2812, 2856, 2892, 2936, 2973, 3531, 3552, 3613, 3636, 3681];
+    const changes = ticks.filter((t) => t > 0 && !Bun.deepEquals(boxAt(t), boxAt(t - 1)));
+    expect(changes.filter((t) => !cuts.includes(t))).toEqual([]);
   });
 });

@@ -5,7 +5,7 @@
 // on past that edge in their own directions (edges.ts `extendEdge`), to the edge of the box. An object gets the
 // wide copy while that edge is outside the stage, so art that moves in from the side keeps its leading edge. Rows of
 // copies (the circles of the wipes, the row of Reimus in the band) get more copies at their own period (`ROWS`).
-// Shots whose art cannot go on so get shapes of their own (art.ts), or show more of one side (`SHOCK`).
+// Shots whose art cannot go on so get shapes of their own (art.ts).
 import type { Matrix, Rect, Shape, SwfDoc } from '../../src/format/doc';
 import { IDENTITY } from '../../src/format/reader';
 import { box, mul } from '../../src/geom';
@@ -225,11 +225,6 @@ const CLOSEUP = { from: 862, to: 915, at: { a: 0.99, b: 0.1263, c: -0.1263, d: 0
  *  ground grows by `out` twips to each side, and more dots of the grid fill it. */
 const OFFERING = { char: 275, out: 1200, reach: 560, full: 125 };
 
-/** The shock of Marisa (42.6..43.9 s): the movie cut her face at the left edge of the stage, and Reimu, whole in the
- *  art, stands half outside at the right. The box shows the stage from its left edge and more of the right. The move
- *  of the box goes with the fast zoom of the movie into the shot (`from`..`full`). */
-const SHOCK = { from: 1272, full: 1278, to: 1316 };
-
 /** The stripes that slide in from both sides (60 s, shape 200). Each stripe moves across so that its leading edge is
  *  as far from the centre of the box, in shares of the half width of the box, as in the stage: the stripes close the
  *  box at the tick when they close the stage. */
@@ -274,12 +269,7 @@ export default defineMod({
   movie: 'iosys_d3_nekomiko',
   stage: FULL,
   clip: { ...FULL, width: FULL.width - FULL.x },
-  view: (tick) => {
-    if (tick >= YEAH.from && tick <= YEAH.to) return YEAH_VIEW;
-    if (tick <= SHOCK.from || tick > SHOCK.to) return FULL;
-    const t = Math.min(1, (tick - SHOCK.from) / (SHOCK.full - SHOCK.from));
-    return { ...FULL, x: FULL.x * (1 - t * t * (3 - 2 * t)) };
-  },
+  view: (tick) => (tick >= YEAH.from && tick <= YEAH.to ? YEAH_VIEW : FULL),
   load: (define, doc: SwfDoc) => {
     const shape = (id: number) => shapeOf(doc, id, 'nekomiko wide');
     const wides = new Map<number, Wide>();

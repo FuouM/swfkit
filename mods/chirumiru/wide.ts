@@ -40,43 +40,36 @@ const CLIP: Box = { x: -3220, y: -1700, width: 16680, height: 9380 };
 const END_CARD = 3681;
 /** The stage from its top to 338 px, 16:9: for figures that end in a straight cut a few px under the band. */
 const BUST: Box = { x: -896, y: 0, width: 12032, height: 6768 };
-/** Mystia with her hat and the others in front of the chorus: their arms end at 348 px. */
-const HATS = span(-24, 346);
+/** The chorus: from just above the hat of Mystia, who comes in front of it, down to where the figures end. */
+const HATS = span(-24, 338);
 /** The shots that do not show `PICTURE`. The movie composes each shot in the band, so a box that goes past the band only
  *  above it puts the figures too low. Under the band the movie has more art than it shows: the figures, grounds and
  *  scenery of many shots go on down to the bottom of the stage. These shots show `CARD`, whose middle is the middle of
- *  the band. Where the art ends sooner, the box ends there. Each box holds the whole band. Where a shot wipes into the
- *  next one, both show the same box, or the box goes over to the new one in `over` ticks. A figure that is higher than
- *  the stage (its ribbon, hat, card or flower) has a box from just above it (`span`) down to the end of its art: with no
- *  more room above it than it needs, it does not sit low behind the lyric line. */
-const FRAMES: readonly { from: number; to: number; box: Box; over?: number }[] = [
-  { from: 60, to: 61, box: span(-44, 384) }, // Cirno with ENERGY: at first her ribbon is above the stage
-  { from: 62, to: 95, box: CARD, over: 5 },
-  { from: 215, to: 493, box: BUST, over: 12 }, // Cirno and the 9s
-  { from: 815, to: 1245, box: BUST }, // the chorus
-  { from: 1246, to: 1321, box: HATS, over: 12 }, // Mystia and the others in front: her hat is high
-  { from: 1322, to: 1433, box: BUST, over: 14 }, // the fan of Yuyuko, Sakuya with her knife
+ *  the band. Where the art ends sooner, the box ends there. Each box holds the whole band. The box never moves: the only camera
+ *  is that of the movie. It changes only where the movie cuts, so shots that wipe or fade into each other show the same
+ *  box. A figure that is higher than the stage (its hat, card or flower) has a box from just above it (`span`) down to
+ *  the end of its art: with no more room above it than it needs, it does not sit low behind the lyric line. */
+const FRAMES: readonly { from: number; to: number; box: Box }[] = [
+  { from: 60, to: 95, box: CARD }, // Cirno with ENERGY
+  { from: 140, to: 493, box: BUST }, // the logo that fades into the 9s, Cirno and the 9s
+  { from: 815, to: 1433, box: HATS }, // the chorus, Mystia in front, the fan of Yuyuko, Sakuya with her knife
   { from: 1434, to: 1455, box: { ...PICTURE, y: -600 } }, // the legs of Sakuya, down to her shoes
   { from: 1479, to: 1532, box: BUST }, // the roses
   { from: 1554, to: 1613, box: CARD }, // Reimu and Cirno over the lake
   { from: 1614, to: 1691, box: BUST }, // Patchouli, the brain of Cirno
-  { from: 1692, to: 1713, box: span(-85, 384) }, // Cirno holds her card up high
-  { from: 1714, to: 1731, box: BUST, over: 2 }, // Reimu and Marisa come in, the lake
+  { from: 1692, to: 1731, box: span(-85, 338) }, // Cirno holds her card up high, Reimu and Marisa come in, the lake
   { from: 1824, to: 1851, box: CARD }, // Cirno among the 9s
   { from: 1914, to: 1933, box: CARD }, // done
   { from: 1934, to: 2032, box: BUST }, // the old picture, the curtain, the room
   { from: 2074, to: 2093, box: CARD }, // the shopping host
-  // the rankings, the page of the game screen, Utsuho, Cirno in the spotlight
-  { from: 2094, to: 2401, box: BUST },
-  { from: 2402, to: 2474, box: span(-30, 338), over: 11 }, // her face: her ribbon is above the stage
+  { from: 2094, to: 2332, box: BUST }, // the rankings, the page of the game screen, Utsuho
+  { from: 2333, to: 2474, box: span(-30, 338) }, // Cirno in the spotlight, her face: her ribbon is above the stage
   { from: 2475, to: 2510, box: CARD }, // the test paper
   { from: 2511, to: 2731, box: BUST }, // Cirno with horns, the night with the fence, the sunrise
   { from: 2800, to: 2811, box: CARD }, // the face of Cirno
-  { from: 2856, to: 2857, box: span(-44, 384) }, // Cirno with ENERGY
-  { from: 2858, to: 2891, box: CARD, over: 5 },
+  { from: 2856, to: 2891, box: CARD }, // Cirno with ENERGY
   { from: 2936, to: 2972, box: CARD }, // Marisa, Cirno and Rinnosuke
-  { from: 2973, to: 3407, box: BUST }, // the chorus
-  { from: 3408, to: 3530, box: HATS, over: 12 }, // Mystia and the others in front, Yuka
+  { from: 2973, to: 3530, box: HATS }, // the chorus, Mystia in front, Yuka
   { from: 3531, to: 3551, box: span(-72, 384) }, // the face of Yuka
   { from: 3552, to: 3612, box: BUST }, // Sakuya and Cirno, the slap
   { from: 3636, to: 3680, box: CARD }, // all of them
@@ -84,13 +77,7 @@ const FRAMES: readonly { from: number; to: number; box: Box; over?: number }[] =
 ];
 /** The box that tick `tick` shows. */
 export function boxAt(tick: number): Box {
-  const f = FRAMES.find((o) => tick >= o.from && tick <= o.to);
-  if (!f) return PICTURE;
-  const t = f.over ? (tick - f.from + 1) / f.over : 1;
-  if (t >= 1) return f.box;
-  const a = boxAt(f.from - 1), b = f.box, e = t * t * (3 - 2 * t);
-  const mix = (k: keyof Box) => a[k] + (b[k] - a[k]) * e;
-  return { x: mix('x'), y: mix('y'), width: mix('width'), height: mix('height') };
+  return FRAMES.find((o) => tick >= o.from && tick <= o.to)?.box ?? PICTURE;
 }
 /** The characters of the black bars and of the black frame round the stage. */
 const BARS = new Set([3, 7, 8]);
@@ -149,7 +136,7 @@ const GLOW = { morph: 772, shape: 784, to: { xmin: -3400, xmax: 13640, ymin: -20
  *  figures, and the sky goes up to `top`. The moon (its glow is path 1, its disc a wide contour of path 2) stays as it
  *  is: it shines behind the head of Kaguya. */
 const SCENERY: readonly { char: number; k: number; at: [number, number]; top: number; keep?: (path: number, width: number) => boolean }[] = [
-  { char: 325, k: 1.4, at: [0, 140], top: -9000 },
+  { char: 325, k: 1.46, at: [0, 140], top: -9000 },
   { char: 680, k: 1.4, at: [0, 1000], top: -9000, keep: (path, width) => path === 1 || (path === 2 && width > 400) },
 ];
 /** Sprites of things that sweep across the stage from edge to edge (the streaks of the credits): they grow across by
