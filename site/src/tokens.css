@@ -2,13 +2,8 @@
    --sw-*, --space-* and --font-* (SoulWindow). The sizes are those of pve's player. */
 @layer app {
   :root {
-    /* picture content: the frame around the stage is black, as in Flash Player */
-    --swf-picture: black;
     --swf-list-w: 320px;
     --swf-monitor-min-h: 160px;
-    --swf-bar-min-h: 38px;
-    --swf-bar-pad-y: 5px;
-    --swf-vol-w: 80px;
   }
 
   /* The phone layout (data-layout="mobile", SoulWindow's layout switch): SoulWindow's density.css sets its HIG sizes.
@@ -16,11 +11,6 @@
   :root[data-layout='mobile'] {
     /* a thumb's target: 44px (HIG) */
     --swf-target: 44px;
-    --swf-bar-min-h: 44px;
-    --swf-bar-pad-y: 6px;
-    --swf-vol-w: 96px;
-    /* the seek bar takes taps this far above and below it */
-    --swf-seek-hit: 10px;
     /* the picture of a phone held sideways leaves room for the transport */
     --swf-view-max-h: 70dvh;
   }

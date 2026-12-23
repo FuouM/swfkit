@@ -27,12 +27,12 @@ import { clipPlayback, frameAt, type SwfPlayer } from '../../src/play';
 import { ScanAhead, ScanPool } from '../../src/scanpool';
 import { MODS } from '../../mods/index';
 import { INDEX_FILE, type MovieEntry } from '../../tools/pages/movies';
+import { formatTime, TRANSPORT_ICONS as ICON } from 'soulwindow/runtime';
+import { timeSeek } from 'soulwindow/vanilla';
 import { SoundClock } from './clock';
-import { fmtTime, ICON, timeSeek } from './fs-controls';
 import { mountModsMenu } from './mods-menu';
 import { pickRenderFile, renderVideo } from './render';
-import { sw } from './soulwindow';
-import { mountThemeMenu } from './theme-menu';
+import { sw, themeMenu } from './soulwindow';
 
 const BG: Rgba = [0, 0, 0, 255];
 /** Video frames decoded ahead of the shown one during playback. */
@@ -191,14 +191,14 @@ const modsMenu = mountModsMenu(el('menu-right', HTMLDivElement), async (ids) => 
 });
 {
   const right = el('menu-right', HTMLDivElement);
-  mountThemeMenu(right);
-  right.append(menuFull);
+  right.append(themeMenu(), menuFull);
 }
 
 // a drag on the seek bar pauses the movie and plays it again after; the transport stays shown in fullscreen meanwhile
 let resume = false;
 const seek = timeSeek({
   id: 'seek',
+  ariaLabel: 'Seek',
   onSeek: (t) => setTime(t),
   onScrubStart: () => {
     resume = playing;
@@ -210,7 +210,7 @@ const seek = timeSeek({
     if (resume) setPlaying(true);
   },
 });
-controls.prepend(seek.el);
+controls.prepend(seek);
 btnStart.innerHTML = ICON.start;
 btnPrev.innerHTML = ICON.prev;
 btnNext.innerHTML = ICON.next;
@@ -233,7 +233,7 @@ function showStatus(msg: string, error = false) {
 }
 
 function tags(m: MovieEntry): string {
-  const t = [fmtTime(m.play.frames / m.fps), `${m.fps} fps`, `${m.stage[0]}x${m.stage[1]}`];
+  const t = [formatTime(m.play.frames / m.fps), `${m.fps} fps`, `${m.stage[0]}x${m.stage[1]}`];
   if (m.video) t.push('<span class="swf-tag-warn">video</span>');
   if (!m.sound) t.push('<span class="swf-tag-err">silent</span>');
   return t.join('<span>&middot;</span>');
@@ -262,7 +262,7 @@ function renderInfo(o: Open) {
   const rows: [string, string][] = [
     ['Folder', `movies/${m.name}/`],
     ['Stage', `${m.stage[0]} x ${m.stage[1]} px, ${m.fps} fps, ${m.frames} root frames`],
-    ['Plays', `root frames ${m.play.from}..${m.play.to} (${m.play.frames} frames, ${fmtTime(m.play.frames / m.fps)})`],
+    ['Plays', `root frames ${m.play.from}..${m.play.to} (${m.play.frames} frames, ${formatTime(m.play.frames / m.fps)})`],
     ['Sound', m.sound ? 'sound.webm (streams and event sounds, mixed)' : 'none'],
     ['Video', m.video ? 'embedded video' : 'none'],
     ['Not drawn', unsupported.length ? unsupported.join(', ') : 'nothing'],
@@ -393,7 +393,7 @@ async function openMovie(m: MovieEntry, startAt = 0, ids?: string[]) {
     applyAudio();
     renderList();
     seek.setSong(duration(), []);
-    timeTotal.textContent = fmtTime(duration());
+    timeTotal.textContent = formatTime(duration());
     showStatus('');
     clockT = 0;
     setTime(startAt);
@@ -555,7 +555,7 @@ function loop(now: number) {
     btnPlay.setAttribute('aria-label', playing ? 'Pause' : 'Play');
   }
   // a new text makes the browser lay out the bar again, also when it is the same
-  const at = fmtTime(t);
+  const at = formatTime(t);
   if (at !== shownTime) timeNow.textContent = shownTime = at;
   seek.setTime(t);
   if (now - lastStats < 500) return;
@@ -587,7 +587,7 @@ new ResizeObserver(([e]) => {
 }).observe(viewBox);
 
 // fullscreen takes the frame (picture and transport). Safari on iPhone has no element fullscreen: there the frame
-// covers the window (.is-full, controls.css), and the phone is turned by hand.
+// covers the window (.is-full, SoulWindow's .daw-player), and the phone is turned by hand.
 const canFull = typeof frameBox.requestFullscreen === 'function';
 const isFull = () => !!document.fullscreenElement || frameBox.classList.contains('is-full');
 /** Screen orientation lock: in the DOM typings of some TypeScript versions only. */
@@ -719,11 +719,11 @@ async function render() {
       },
       progress: (done) => {
         const left = ((performance.now() - t0) / done) * (frames - done) / 1000;
-        showStatus(`Rendering ${o.w}\u00d7${o.h}: frame ${done} / ${frames}, ${fmtTime(left)} left. Esc cancels`);
+        showStatus(`Rendering ${o.w}\u00d7${o.h}: frame ${done} / ${frames}, ${formatTime(left)} left. Esc cancels`);
       },
       signal: job.signal,
     }, file);
-    showStatus(`Rendered ${file.name} (${o.w}\u00d7${o.h}, ${fmtTime((performance.now() - t0) / 1000)})`);
+    showStatus(`Rendered ${file.name} (${o.w}\u00d7${o.h}, ${formatTime((performance.now() - t0) / 1000)})`);
   } catch (e) {
     showStatus(job.signal.aborted ? 'Render cancelled' : `Render failed: ${e instanceof Error ? e.message : String(e)}`, !job.signal.aborted);
   } finally {
