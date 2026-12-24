@@ -45,7 +45,7 @@
           <!-- the seek bar (#seek) is built by main.ts (SoulWindow seekBar) as the first child -->
           <div class="daw-player-controls" id="controls">
             <div class="daw-transport">
-              <div class="daw-transport-group">
+              <div class="daw-transport-group daw-player-main">
                 <button class="daw-tbtn" id="btn-start" type="button" title="Go to start (Home)" aria-label="Go to start"></button>
                 <button class="daw-tbtn" id="btn-prev" type="button" title="Previous movie (PageUp)" aria-label="Previous movie"></button>
                 <button class="daw-tbtn" id="btn-frame-back" type="button" title="One frame back (,)" aria-label="One frame back"></button>
@@ -62,28 +62,32 @@
                 <button class="daw-tbtn" id="btn-mute" type="button" title="Mute (M)" aria-label="Mute"></button>
                 <input class="daw-range daw-player-vol" id="vol" type="range" min="0" max="1" step="0.05" value="1" aria-label="Volume" title="Volume (Up / Down)" />
               </div>
-              <label class="daw-player-field" title="Playback speed ( &lt; and &gt; )">
-                <span class="sw-muted">SPEED:</span>
-                <select class="input-field ds-select" id="speed" aria-label="Playback speed"></select>
-              </label>
-              <label class="daw-player-field" title="Renderer. Canvas2D draws on the CPU, about one second per frame: use it for still frames">
-                <span class="sw-muted">RENDERER:</span>
-                <select class="input-field ds-select" id="renderer" aria-label="Renderer">
-                  <option value="gpu">GPU</option>
-                  <option value="2d">Canvas2D</option>
-                </select>
-              </label>
-              <label class="daw-player-field" title="Height of the drawing buffer. Screen: the px of the screen. The picture always fits">
-                <span class="sw-muted">RES:</span>
-                <select class="input-field ds-select" id="res" aria-label="Resolution">
-                  <option value="0">Screen</option>
-                  <option value="720">720p</option>
-                  <option value="1080">1080p</option>
-                  <option value="1440">1440p</option>
-                  <option value="2160">2160p</option>
-                </select>
-              </label>
+              <!-- on a phone these are a sheet that the button after them opens (SoulWindow attachPlayer) -->
+              <div class="daw-player-more">
+                <label class="daw-player-field" title="Playback speed ( &lt; and &gt; )">
+                  <span class="sw-muted">SPEED:</span>
+                  <select class="input-field ds-select" id="speed" aria-label="Playback speed"></select>
+                </label>
+                <label class="daw-player-field" title="Renderer. Canvas2D draws on the CPU, about one second per frame: use it for still frames">
+                  <span class="sw-muted">RENDERER:</span>
+                  <select class="input-field ds-select" id="renderer" aria-label="Renderer">
+                    <option value="gpu">GPU</option>
+                    <option value="2d">Canvas2D</option>
+                  </select>
+                </label>
+                <label class="daw-player-field" title="Height of the drawing buffer. Screen: the px of the screen. The picture always fits">
+                  <span class="sw-muted">RES:</span>
+                  <select class="input-field ds-select" id="res" aria-label="Resolution">
+                    <option value="0">Screen</option>
+                    <option value="720">720p</option>
+                    <option value="1080">1080p</option>
+                    <option value="1440">1440p</option>
+                    <option value="2160">2160p</option>
+                  </select>
+                </label>
+              </div>
               <div class="daw-transport-group">
+                <button class="daw-tbtn daw-player-more-btn" type="button" title="Settings"></button>
                 <button class="daw-tbtn" id="btn-full" type="button" title="Fullscreen (F)" aria-label="Fullscreen"></button>
               </div>
             </div>

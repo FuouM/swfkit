@@ -11,7 +11,5 @@
   :root[data-layout='mobile'] {
     /* a thumb's target: 44px (HIG) */
     --swf-target: 44px;
-    /* the picture of a phone held sideways leaves room for the transport */
-    --swf-view-max-h: 70dvh;
   }
 }
