@@ -14,7 +14,7 @@
         "assemblyscript": "0.28.21",
         "fflate": "0.8.3",
         "opentype.js": "1.3.4",
-        "soulwindow": "github:FuouM/soulwindow#1c1cf9568d9ae43e96c707b2174cb3c2d4c8eaaa",
+        "soulwindow": "github:FuouM/soulwindow#v1.2.0",
         "three": "^0.186.0",
         "typescript": "^7.0.2",
         "vite": "^8.3.0",
@@ -179,7 +179,7 @@
 
     "rolldown": ["rolldown@1.3.4", "", { "dependencies": { "@oxc-project/types": "=0.160.0", "@rolldown/pluginutils": "^1.0.0" }, "optionalDependencies": { "@rolldown/binding-android-arm-eabi": "1.3.4", "@rolldown/binding-android-arm64": "1.3.4", "@rolldown/binding-darwin-arm64": "1.3.4", "@rolldown/binding-darwin-x64": "1.3.4", "@rolldown/binding-freebsd-x64": "1.3.4", "@rolldown/binding-linux-arm-gnueabihf": "1.3.4", "@rolldown/binding-linux-arm64-gnu": "1.3.4", "@rolldown/binding-linux-arm64-musl": "1.3.4", "@rolldown/binding-linux-ppc64-gnu": "1.3.4", "@rolldown/binding-linux-s390x-gnu": "1.3.4", "@rolldown/binding-linux-x64-gnu": "1.3.4", "@rolldown/binding-linux-x64-musl": "1.3.4", "@rolldown/binding-openharmony-arm64": "1.3.4", "@rolldown/binding-wasm32-wasi": "1.3.4", "@rolldown/binding-win32-arm64-msvc": "1.3.4", "@rolldown/binding-win32-x64-msvc": "1.3.4" }, "bin": { "rolldown": "./bin/cli.mjs" } }, "sha512-p2rq4bfBmF0M6yaR8+A89fbkBQynZI2fxUW4G07eq9kpctAkpo7q5BZ4X4Mo4XZ7HHROu33cX9PeopUFN6u+2Q=="],
 
-    "soulwindow": ["soulwindow@github:FuouM/soulwindow#1c1cf95", { "peerDependencies": { "@solidjs/web": "^2.0.0", "bootstrap-icons": "^1.11.0", "lucide": "^1.0.0", "solid-js": "^2.0.0" }, "optionalPeers": ["@solidjs/web", "bootstrap-icons", "lucide", "solid-js"] }, "FuouM-soulwindow-1c1cf95", "sha512-s51yN1BMz6oRt3Y6VgnT7TccBR6UkPZjNyU3Sorto3ObuJqZGPO7i9SE4plU5T0vluiuKvcIDc1brRF6jgBJ2w=="],
+    "soulwindow": ["soulwindow@github:FuouM/soulwindow#2128697", { "peerDependencies": { "@solidjs/web": "^2.0.0", "bootstrap-icons": "^1.11.0", "lucide": "^1.0.0", "solid-js": "^2.0.0" }, "optionalPeers": ["@solidjs/web", "bootstrap-icons", "lucide", "solid-js"], "hasInstallScript": true }, "FuouM-soulwindow-2128697", "sha512-NFuN3KBlxSCUuhbMGiXSgEXAYqYuVyMp4ly6JrJYKw9FOiyHZqRp2CgjgxYj8lm+C/nIt0QNJ9hLnadSqAFWfQ=="],
 
     "source-map-js": ["source-map-js@1.3.0", "", {}, "sha512-pdUVfIWcK0kCgK831ibqkZDcL7I9zljjOu0TQFnA+fiQ6y1CYqYB7RkTOHHO45FGMg5P/Mvk/+4ToQ7gAYAL5Q=="],
 
