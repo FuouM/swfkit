@@ -104,10 +104,6 @@
     flex-direction: column;
   }
 
-  .daw-player-view {
-    /* a tap plays or pauses at once: no wait for a double-tap zoom */
-    touch-action: manipulation;
-  }
   .swf-status {
     position: absolute;
     left: var(--space-3);
@@ -153,15 +149,15 @@
   [data-layout='mobile'] #menu-fullscreen {
     display: none;
   }
-  [data-layout='mobile'] .daw-player-field input[type='checkbox'] {
-    width: 20px;
-    height: 20px;
-  }
 
   [data-layout='mobile'] .swf-body {
     flex-direction: column;
     overflow-y: auto;
     overscroll-behavior-y: contain;
+  }
+  /* Play next in the settings sheet: the words left, the box right, as the other rows */
+  [data-layout='mobile'] .daw-player-more label:has(#auto-next) {
+    flex-direction: row-reverse;
   }
   /* while the picture fills the screen, the page under it stays put */
   [data-layout='mobile'] .swf-body:has(.daw-player.is-full) {
@@ -175,23 +171,6 @@
     flex: none;
     min-height: 0;
     scroll-margin-top: var(--space-5);
-  }
-  [data-layout='mobile'] .swf-monitor .group-box-title {
-    max-width: calc(100% - 20px);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  [data-layout='mobile'] .daw-player-view {
-    flex: none;
-    /* main.ts sets the stage aspect of the open movie */
-    aspect-ratio: var(--swf-aspect, 4 / 3);
-    max-height: var(--swf-view-max-h);
-  }
-  [data-layout='mobile'] .daw-player:is(:fullscreen, .is-full) .daw-player-view {
-    flex: 1 1 100%;
-    aspect-ratio: auto;
-    max-height: none;
   }
 
   [data-layout='mobile'] .swf-list-box {
@@ -210,13 +189,8 @@
     order: 3;
     max-height: none;
   }
-  /* the transport drops its field labels (SoulWindow gives the inputs 16px text, so iOS does not zoom) */
-  [data-layout='mobile'] .daw-player-field span {
-    display: none;
-  }
-  /* a narrow phone: the frame number goes (the seek bar and the time are there), so a row of the transport fits */
   @media (max-width: 480px) {
-    [data-layout='mobile'] :is(#chip-frame, .pl-wide) {
+    [data-layout='mobile'] .pl-wide {
       display: none;
     }
   }
