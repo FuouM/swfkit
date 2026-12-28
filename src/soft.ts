@@ -235,7 +235,21 @@ export abstract class Paint {
   readonly solid: boolean = false;
   /** Sets `c` (and `density`) to the colour of device px (X, Y) of the frame. */
   abstract at(X: number, Y: number): void;
+  /** The colours of the `n` device px from (X, Y) to the right, into `out` from index 0. */
+  row(X: number, Y: number, n: number, out: Int32Array) {
+    const c = this.c;
+    for (let i = 0; i < n; i++) {
+      this.at(X + i, Y);
+      out[i] = pack(c[0]!, c[1]!, c[2]!, c[3]!);
+    }
+  }
 }
+
+/** Colours as 32-bit numbers over their bytes (`data`: RGBA bytes that start on a multiple of 4). */
+const packed = (data: Uint8Array | Uint8ClampedArray) => new Int32Array(data.buffer, data.byteOffset, data.length >> 2);
+
+/** The colours of a row of px (`Paint.row`). */
+let line = new Int32Array(0);
 
 /** A text px: colour `c` over `d` with the density `k` of each channel, as `textByte` of saffron.ts blends it. */
 function textOver(c: Int32Array, k: Int32Array, d: number): number {
@@ -252,47 +266,91 @@ function textOver(c: Int32Array, k: Int32Array, d: number): number {
  *  saffron.ts blends it with the density of each channel. */
 export function cover(t: Samples, rects: Float32Array, tx: number, ty: number, level: number, p: Paint) {
   mark(t, t.bits, rects, tx, ty);
-  const { bits, px, blocks, w } = t, mask = level ? t.masks[level]! : null, c = p.c, k = p.density, solid = p.solid;
-  let color = 0, keep = 0;
-  if (solid) {
+  const { bits, w } = t, mask = level ? t.masks[level]! : null;
+  let color = 0;
+  if (p.solid) {
     p.at(0, 0);
+    const c = p.c;
     color = pack(c[0]!, c[1]!, c[2]!, c[3]!);
-    keep = 256 - c[3]!;
-  }
+  } else if (line.length < w) line = new Int32Array(w);
   for (let Y = markY0; Y < markY1; Y++) {
-    const o = Y * w;
-    for (let q = o + firsts[Y]!, e = o + lasts[Y]!; q < e; q++) {
-      let m = bits[q]!;
-      if (m === 0) continue;
-      bits[q] = 0;
-      if (mask !== null && (m &= mask[q]!) === 0) continue;
-      if (!solid) {
-        p.at(t.x + q - o, t.y + Y);
-        color = pack(c[0]!, c[1]!, c[2]!, c[3]!);
-        keep = 256 - c[3]!;
-        if (k !== null) {
-          if (m === ALL && blocks[q] === 0) { px[q] = textOver(c, k, px[q]!); continue; }
-          const s = t.split(q), pool = t.pool;
-          for (; m; m &= m - 1) { const j = s + 31 - Math.clz32(m & -m); pool[j] = textOver(c, k, pool[j]!); }
-          continue;
-        }
+    const o = Y * w, e = o + lasts[Y]!;
+    if (mask !== null) for (let q = o + firsts[Y]!; q < e; q++) bits[q]! &= mask[q]!;
+    for (let q = o + firsts[Y]!; q < e; q++) {
+      if (bits[q] === 0) continue;
+      // a stretch of px that the paint covers, in whole or in part
+      const a = q++;
+      while (q < e && bits[q] !== 0) q++;
+      if (p.solid) solidRow(t, a, q, color);
+      else if (p.density !== null) textRow(t, a, q, t.x + a - o, t.y + Y, p);
+      else {
+        p.row(t.x + a - o, t.y + Y, q - a, line);
+        colorRow(t, a, q, line);
       }
-      if (color === 0) continue;
-      if (blocks[q] === 0) {
-        const d = px[q]!, v = keep === 1 ? color : over(color, d, keep);
-        if (m === ALL) { px[q] = v; continue; }
-        if (v === d) continue;
-        const s = t.split(q), pool = t.pool;
-        for (; m; m &= m - 1) pool[s + 31 - Math.clz32(m & -m)] = v;
-      } else if (keep === 1) {
-        if (m === ALL) { t.flat(q, color); continue; }
-        const s = blocks[q]! * N, pool = t.pool;
-        for (; m; m &= m - 1) pool[s + 31 - Math.clz32(m & -m)] = color;
-      } else {
-        const s = blocks[q]! * N, pool = t.pool;
-        for (; m; m &= m - 1) { const j = s + 31 - Math.clz32(m & -m); pool[j] = over(color, pool[j]!, keep); }
-      }
+      bits.fill(0, a, q);
     }
+  }
+}
+
+/** Colour `color` over the marked samples of the px a to b - 1 of `t`. */
+function solidRow(t: Samples, a: number, b: number, color: number) {
+  const { bits, px, blocks } = t, keep = 256 - (color >>> 24);
+  if (color === 0) return;
+  for (let q = a; q < b; q++) {
+    let m = bits[q]!;
+    if (m === ALL && keep === 1) {
+      // a stretch of whole px under an opaque colour
+      const from = q;
+      for (; q < b && bits[q] === ALL; q++) if (blocks[q] !== 0) t.flat(q, color);
+      if (q - from < 12) for (let k = from; k < q; k++) px[k] = color;
+      else px.fill(color, from, q);
+      q--;
+      continue;
+    }
+    if (blocks[q] === 0) {
+      const d = px[q]!, v = keep === 1 ? color : over(color, d, keep);
+      if (m === ALL) { px[q] = v; continue; }
+      if (v === d) continue;
+      const s = t.split(q), pool = t.pool;
+      for (; m; m &= m - 1) pool[s + 31 - Math.clz32(m & -m)] = v;
+    } else {
+      const s = blocks[q]! * N, pool = t.pool;
+      if (keep === 1) for (; m; m &= m - 1) pool[s + 31 - Math.clz32(m & -m)] = color;
+      else for (; m; m &= m - 1) { const j = s + 31 - Math.clz32(m & -m); pool[j] = over(color, pool[j]!, keep); }
+    }
+  }
+}
+
+/** The colours `colors` (from index 0) over the marked samples of the px a to b - 1 of `t`. */
+function colorRow(t: Samples, a: number, b: number, colors: Int32Array) {
+  const { bits, px, blocks } = t;
+  for (let q = a; q < b; q++) {
+    let m = bits[q]!;
+    const color = colors[q - a]!, keep = 256 - (color >>> 24);
+    if (color === 0) continue;
+    if (blocks[q] === 0) {
+      const d = px[q]!, v = keep === 1 ? color : over(color, d, keep);
+      if (m === ALL) { px[q] = v; continue; }
+      if (v === d) continue;
+      const s = t.split(q), pool = t.pool;
+      for (; m; m &= m - 1) pool[s + 31 - Math.clz32(m & -m)] = v;
+    } else if (keep === 1 && m === ALL) t.flat(q, color);
+    else {
+      const s = blocks[q]! * N, pool = t.pool;
+      for (; m; m &= m - 1) { const j = s + 31 - Math.clz32(m & -m); pool[j] = keep === 1 ? color : over(color, pool[j]!, keep); }
+    }
+  }
+}
+
+/** A text (`Paint.density`) over the marked samples of the px a to b - 1 of `t`: px `a` is px (X, Y) of the frame. */
+function textRow(t: Samples, a: number, b: number, X: number, Y: number, p: Paint) {
+  const { bits, px, blocks } = t, c = p.c, k = p.density!;
+  for (let q = a; q < b; q++) {
+    let m = bits[q]!;
+    p.at(X + q - a, Y);
+    if (m === ALL && blocks[q] === 0) { px[q] = textOver(c, k, px[q]!); continue; }
+    const s = t.split(q), pool = t.pool;
+    for (; m; m &= m - 1) { const j = s + 31 - Math.clz32(m & -m); pool[j] = textOver(c, k, pool[j]!); }
   }
 }
 
@@ -418,6 +476,24 @@ export class GradientPaint extends Paint {
     const i = this.spread === 0 ? clamp(v, 0, 256) : (this.spread === 1 && (v & 256) !== 0 ? ~v : v) & 255;
     const r = this.ramp;
     this.c[0] = r[i * 4]!; this.c[1] = r[i * 4 + 1]!; this.c[2] = r[i * 4 + 2]!; this.c[3] = r[i * 4 + 3]!;
+  }
+
+  /** The kinds with spread pad in loops of their own (most gradients), the others px by px. */
+  override row(X: number, Y: number, n: number, out: Int32Array) {
+    const kind = this.kind;
+    if (kind === 3 || this.spread !== 0) { super.row(X, Y, n, out); return; }
+    const y = Y * SS, { ia, ib, itx, ity } = this, cy = this.ic * y, dy = this.id * y, ramp = packed(this.ramp);
+    if (kind === 1) {
+      for (let i = 0; i < n; i++) {
+        const v = Math.floor((ia * ((X + i) * SS) + cy + itx + 1) * 128 + 0.001);
+        out[i] = ramp[v < 0 ? 0 : v > 256 ? 256 : v]!;
+      }
+      return;
+    }
+    for (let i = 0; i < n; i++) {
+      const x = (X + i) * SS, px = ia * x + cy + itx, py = ib * x + dy + ity, d = px * px + py * py;
+      out[i] = ramp[d >= 1 ? 256 : Math.floor(256 * Math.sqrt(d < RADIAL_FLOOR ? RADIAL_FLOOR : d) + 0.5)]!;
+    }
   }
 }
 
@@ -564,14 +640,75 @@ export class BitmapPaint extends Paint {
         }
       }
     }
+    this.transform(this.table(X, Y));
+  }
+
+  /** True when device px (X, Y) takes the table path of a colour transform (`cxf` 1). */
+  private table(X: number, Y: number): boolean {
+    const r = this.runs, j = Y * this.runsW + X;
+    return r !== null && X >= 0 && X < this.runsW && j >= 0 && j < r.length && r[j] === 0;
+  }
+
+  /** The colour transform on `c`. */
+  private transform(table: boolean) {
+    const c = this.c;
     if (this.fade > 0) faded(c, this.fade);
     else if (this.cxf === 2) cxOpaque(c, this.cx);
     else if (this.cxf === 1) {
-      const r = this.runs, j = Y * this.runsW + X;
-      if (r && X >= 0 && X < this.runsW && j >= 0 && j < r.length && r[j] === 0) cxTable(c, this.cx);
+      if (table) cxTable(c, this.cx);
       else cxFloat(c, this.cx);
     }
   }
+
+  /** The px with their texels inside the bitmap (or a fill that repeats or has no smoothing) mix whole colours; the
+   *  others go px by px. */
+  override row(X: number, Y: number, n: number, out: Int32Array) {
+    if (this.mixing === 0 || !this.pm) { super.row(X, Y, n, out); return; }
+    const { w, h, repeat, smoothing, steps: s, c } = this, tex = packed(this.data), across = this.mixing === 1;
+    const du = s[0]!, dv = s[1]!;
+    let u = (Math.imul(X, du) + Math.imul(Y, s[2]!) + this.start[0]!) | 0, v = (Math.imul(X, dv) + Math.imul(Y, s[3]!) + this.start[1]!) | 0;
+    const plain = this.fade <= 0 && this.cxf === 0, runs = this.cxf === 1 && this.runs !== null;
+    // the last colour and its transform
+    let from = 0, to = 0, how = -1;
+    for (let i = 0; i < n; i++, u = (u + du) | 0, v = (v + dv) | 0) {
+      let x = u >> 16, y = v >> 16, t: number;
+      if (repeat) { x %= w; if (x < 0) x += w; y %= h; if (y < 0) y += h; }
+      if (x > 0 && y > 0 && x < w - 1 && y < h - 1) {
+        const k = y * w + x;
+        t = tex[k]!;
+        if (smoothing) {
+          const b = tex[k + 1]!, d = tex[k + w]!, e = tex[k + w + 1]!;
+          if (b !== t || d !== t || e !== t) {
+            const fx = (u >> 8) & 255, fy = (v >> 8) & 255;
+            t = across ? mix8(mix8(t, b, fx), mix8(d, e, fx), fy) : mix8(mix8(t, d, fy), mix8(b, e, fy), fx);
+          }
+        }
+      } else {
+        this.at(X + i, Y);
+        out[i] = pack(c[0]!, c[1]!, c[2]!, c[3]!);
+        continue;
+      }
+      if (!plain) {
+        const table = runs && this.table(X + i, Y) ? 1 : 0;
+        if (t !== from || table !== how) {
+          from = t;
+          how = table;
+          c[0] = t & 255; c[1] = (t >>> 8) & 255; c[2] = (t >>> 16) & 255; c[3] = t >>> 24;
+          this.transform(table === 1);
+          to = pack(c[0]!, c[1]!, c[2]!, c[3]!);
+        }
+        t = to;
+      }
+      out[i] = t;
+    }
+  }
+}
+
+/** A mix of two colours in bytes: a + (((b - a) * f) >> 8) for each channel, two channels at a time. */
+function mix8(a: number, b: number, f: number): number {
+  const g = 256 - f;
+  return (((Math.imul(a & 0xff00ff, g) + Math.imul(b & 0xff00ff, f)) >>> 8) & 0xff00ff)
+    | ((Math.imul((a >>> 8) & 0xff00ff, g) + Math.imul((b >>> 8) & 0xff00ff, f)) & 0xff00ff00);
 }
 
 /** A text bitmap of saffron.ts on the device px grid: its colour and the density of each channel of each px. Its
@@ -635,8 +772,10 @@ function blendPx(mode: number, s: number, d: number): number {
     return out;
   }
   if (mode === 0) {
-    // an inner glow can give a channel 1 over its alpha, so each sum has its limit
+    if (sa === 255) return s;
     const keep = 256 - sa;
+    if ((s & 255) <= sa && ((s >>> 8) & 255) <= sa && ((s >>> 16) & 255) <= sa) return over(s, d, keep);
+    // an inner glow can give a channel 1 over its alpha, so each sum has its limit
     for (let n = 0; n < 32; n += 8) out |= Math.min(255, ((s >>> n) & 255) + ((((d >>> n) & 255) * keep) >> 8)) << n;
     return out;
   }
@@ -794,13 +933,23 @@ export function warp(dst: Samples, pic: Int32Array, pw: number, ph: number, inv:
     const u = (h0 * px + h1 * py + h2) / w, v = (h3 * px + h4 * py + h5) / w;
     return u >= edge && v >= edge && u < pw - edge && v < ph - edge;
   };
+  /** True when all samples of px (X, Y) are in the picture. */
+  const whole = (X: number, Y: number) => {
+    const a = X * SS, b = Y * SS, e = SS - 1;
+    return a >= x0 && b >= y0 && a + SS <= x1 && b + SS <= y1 && inside(a, b, 1e-6) && inside(a + e, b, 1e-6) && inside(a, b + e, 1e-6) && inside(a + e, b + e, 1e-6);
+  };
+  const X0 = Math.floor(x0 / SS), X1 = Math.ceil(x1 / SS);
   for (let Y = Math.floor(y0 / SS); Y * SS < y1; Y++) {
-    for (let X = Math.floor(x0 / SS); X * SS < x1; X++) {
+    // the first and the last px of the row that are whole in the picture: it is a convex shape in the frame, so the px
+    // between them are too
+    let A = X0, B = X1;
+    while (A < B && !whole(A, Y)) A++;
+    while (B > A && !whole(B - 1, Y)) B--;
+    for (let X = X0; X < X1; X++) {
       const cx = X * SS, cy = Y * SS;
-      let m = DOWN[Math.max(y0 - cy, 0) * 8 + Math.min(y1 - cy, SS)]! * ACROSS[Math.max(x0 - cx, 0) * 8 + Math.min(x1 - cx, SS)]!;
-      // the picture is a convex shape in the frame: with the corner samples well inside it, all are
-      const e = SS - 1;
-      if (!(inside(cx, cy, 1e-6) && inside(cx + e, cy, 1e-6) && inside(cx, cy + e, 1e-6) && inside(cx + e, cy + e, 1e-6))) {
+      let m = ALL;
+      if (X < A || X >= B) {
+        m = DOWN[Math.max(y0 - cy, 0) * 8 + Math.min(y1 - cy, SS)]! * ACROSS[Math.max(x0 - cx, 0) * 8 + Math.min(x1 - cx, SS)]!;
         for (let k = 0; k < N; k++) if (!inside(cx + (k % SS), cy + Math.floor(k / SS), 0)) m &= ~(1 << k);
         if (m === 0) continue;
       }
@@ -809,14 +958,7 @@ export function warp(dst: Samples, pic: Int32Array, pw: number, ph: number, inv:
       const u = Math.floor(tx * 65536), v = Math.floor(ty * 65536), ix = u >> 16, iy = v >> 16, fx = (u >> 8) & 255, fy = (v >> 8) & 255;
       const t00 = texel(ix, iy), t10 = texel(ix + 1, iy), t01 = texel(ix, iy + 1), t11 = texel(ix + 1, iy + 1);
       let c = t00;
-      if (t10 !== t00 || t01 !== t00 || t11 !== t00) {
-        c = 0;
-        for (let n = 0; n < 32; n += 8) {
-          const a = (t00 >>> n) & 255, b = (t10 >>> n) & 255;
-          const left = a + (((((t01 >>> n) & 255) - a) * fy) >> 8), right = b + (((((t11 >>> n) & 255) - b) * fy) >> 8);
-          c |= (left + (((right - left) * fx) >> 8)) << n;
-        }
-      }
+      if (t10 !== t00 || t01 !== t00 || t11 !== t00) c = mix8(mix8(t00, t01, fy), mix8(t10, t11, fy), fx);
       const p = (Y - dst.y) * dst.w + X - dst.x;
       if (m === ALL) { dst.flat(p, c); continue; }
       const o = dst.split(p), pool = dst.pool;
