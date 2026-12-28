@@ -320,7 +320,7 @@ export function extendDangoReimu(s: Shape): Shape {
   // (contour 1 of the skin, contour 2 of its shade, contour 7 of the white: the sleeve), without the lines around
   // them (contour 31 of the lines is also the edge of the cheek and the jaw), without the small parts below the
   // hair, and without the ink under the fills.
-  const HAND: Record<number, readonly number[]> = { 7: [7], 9: [1], 14: [2], 16: [31, 67, 68] };
+  const HAND: Record<number, readonly number[]> = { 7: [7], 9: [1], 14: [2], 16: [31, 67, 68, 69, 70, 73, 74, 83] };
   const mirror = (path: PathData): PathData => mapPath(path, (x, y) => [2 * AXIS - x, y]);
   const mirrored = s.paths.slice(1).map((p, i): Extra => ({
     after: 0, kind: p.kind, style: p.style,
@@ -329,20 +329,27 @@ export function extendDangoReimu(s: Shape): Shape {
       return !HAND[i + 1]?.includes(j) && b.ymin <= 420 && !(b.xmin > 880 && (b.ymax > 450 || b.ymin > 20));
     }).flatMap(mirror),
   }));
-  // The hand also hid the lower inner corner of the hair tube. The red of the tube goes on there, and the stripes
-  // and the frill of its lower outer corner, turned about the middle of the tube (it leans, so they also shift),
-  // with the colours of the lit side in place of the colours of the shaded side. They draw under the mirrored tube.
-  const LIT: Record<number, number> = { 13: 4, 8: 5 };
-  const corner: Extra[] = [
-    { after: 0, kind: 'fill', style: 4, path: mirror(draw('M 895 -600 L 1100 -600 L 1100 -420 L 866 -420 L 895 -600')) },
-    ...[7, 10, 15, 16].map((i): Extra => {
-      const p = s.paths[i]!;
-      const path = subpaths(p.path).filter((c) => {
-        const b = pathBox(c);
-        return b.xmin >= 1050 && b.xmax <= 1420 && b.ymin >= -540 && b.ymax <= -280;
-      }).flatMap((c) => mirror(mapPath(c, (x, y) => [2188 - x, y])));
-      return { after: 0, kind: p.kind, style: p.kind === 'fill' ? LIT[p.style] ?? p.style : p.style, path };
-    }),
+  // The hand also hid the lower inner end of the hair tube, with the end of its frill. They are drawn here in the space
+  // of the movie's tube and mirrored, over the mirrored art. The stripes and the lower edge go on from the hand in their
+  // own curves up to the inner edge of the tube.
+  const tube = (kind: Extra['kind'], style: number, path: string): Extra => ({ after: 16, kind, style, path: mirror(draw(path)) });
+  const FOOT = 'Q 955 -437 1053 -419';
+  const FRILL_END = 'M 868 -487 Q 825 -480 782 -452 L 862 -372 Q 935 -378 1018 -345';
+  const tubeEnd: Extra[] = [
+    // the frill: the shaded inside of its last fold, then its end
+    tube('fill', 8, 'M 1030 -440 L 1053 -419 L 1066 -318 L 1018 -345 L 1030 -440'),
+    tube('fill', 5, `${FRILL_END} L 1030 -440 L 868 -487`),
+    tube('line', 3, `${FRILL_END} L 1066 -318`),
+    tube('line', 3, 'M 1030 -424 L 1018 -345'),
+    tube('line', 3, 'M 1053 -419 L 1068 -299'),
+    tube('line', 3, 'M 890 -476 Q 866 -430 862 -372'),
+    // the red as far as the shaded side of the tube, and the two stripes
+    tube('fill', 4, `M 895 -600 L 889 -579 L 868 -487 ${FOOT} L 1059 -418 L 1074 -449 L 1081 -464 L 1093 -492 L 1098 -507 L 1100 -600 L 895 -600`),
+    tube('fill', 5, 'M 889 -579 Q 988 -522 1098 -507 L 1093 -492 Q 984 -507 885 -562 L 889 -579'),
+    tube('fill', 5, 'M 879 -535 Q 975 -480 1081 -464 L 1074 -449 Q 971 -465 876 -519 L 879 -535'),
+    tube('line', 3, `M 893 -595 L 889 -579 L 868 -487 ${FOOT} L 1059 -418`),
+    // the outline of the tip of the upper frill: the movie has it in the line of the cheek, which is not mirrored
+    tube('line', 3, 'M 910 -1144 L 879 -1156 L 890 -1176 L 912 -1206 L 942 -1231'),
   ];
   return insert(out, [
     // The left arm, as the movie draws her at 31 s: the bare shoulder, then the loose white sleeve with its shade
@@ -355,17 +362,9 @@ export function extendDangoReimu(s: Shape): Shape {
     { after: 16, kind: 'line', style: 3, path: 'M -1385 835 L -1295 875 L -1305 905 L -1392 865 L -1385 835' },
     { after: 16, kind: 'line', style: 3, path: `M -1000 300 ${armhole}` },
     { after: 16, kind: 'line', style: 3, path: `M -1000 300 ${ends}` },
-    // the inner lower corner of the tube with its stripes and the end of its frill, over the dark hair
-    { after: 13, kind: 'fill', style: 4, path: 'M -1213 -590 L -1186 -420 L -1228 -412 L -1228 -590 L -1213 -590' },
-    { after: 13, kind: 'fill', style: 5, path: 'M -1228 -518 L -1202 -519 L -1200 -505 L -1228 -504 L -1228 -518' },
-    { after: 13, kind: 'fill', style: 5, path: 'M -1228 -473 L -1195 -474 L -1193 -460 L -1228 -459 L -1228 -473' },
-    { after: 13, kind: 'fill', style: 5, path: 'M -1232 -425 L -1186 -432 L -1140 -372 L -1192 -318 L -1232 -322 L -1232 -425' },
-    { after: 16, kind: 'line', style: 3, path: 'M -1232 -420 L -1186 -430 L -1140 -372 L -1192 -318 L -1232 -322' },
-    { after: 16, kind: 'line', style: 3, path: 'M -1186 -430 L -1192 -318' },
     // under the mirrored fills: the dark hair behind the face, the cheek in the shade where the hand was
     { after: 0, kind: 'fill', style: 11, path: 'M -1500 -900 L -560 -900 L -560 150 L -1240 300 L -1240 440 L -1500 440 L -1500 -900' },
     { after: 0, kind: 'fill', style: 12, path: `M -1244 -710 L -1210 -580 ${jaw} L -585 -710 L -1244 -710` },
-    ...corner,
     ...mirrored,
     // The top of the head and the fringe are her own, not the mirror: the movie's outline of the head and the line of
     // the lock at the cut lead them. Between the lock and the hair at the side hangs one thin strand, as the movie
@@ -388,8 +387,8 @@ export function extendDangoReimu(s: Shape): Shape {
     { after: 0, kind: 'line', style: 3, path: `M -1800 -2610 ${CROWN}` },
     // the brow shows through the hair, as on the other side
     { after: 0, kind: 'line', style: 3, path: 'M -690 -1488 L -890 -1708 L -970 -1792 L -1113 -1940' },
-    { after: 16, kind: 'line', style: 3, path: mirror(draw('M 893 -585 L 866 -420')) },
     { after: 16, kind: 'line', style: 3, path: `M -1288 -975 Q -1273 -842 -1244 -710 L -1210 -580 ${jaw}` },
     { after: 16, kind: 'line', style: 3, path: `M -612 185 ${shoulder}` },
+    ...tubeEnd,
   ]);
 }
