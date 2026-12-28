@@ -16,7 +16,7 @@ import {
   extendBubbleMask, extendBubbleRim, extendDangoReimu, extendHills, extendMarisa, extendSea, extendShrine,
   extendVeranda, extendVerandaLight, extendYeah,
 } from './art';
-import { extendEdge, fillGrid } from './edges';
+import { extendEdge, fillGrid, tileSides } from './edges';
 
 /** The 16:9 box around the stage height. */
 const FULL: Box = { x: -1422, y: 0, width: 12444, height: 7000 };
@@ -159,10 +159,10 @@ const STRETCHES: Stretch[] = [
   // the band of Reimus between two pink bars: the mask of the flowers and the border lines of the band
   { from: 2150, to: 2880, k: 1.35, chars: new Set([43, 398]) },
 ];
-/** Grounds with art on them that zoom (the flowers behind the yin-yang of the first shots, shape 13 in a sprite that
- *  scales): on each tick each grows evenly about its centre, just enough to cover the box across, so the flowers keep
- *  their form. */
-const COVERS = new Set([13]);
+/** The flowers behind the yin-yang of the first shots (0..11 s), in a sprite that the movie zooms out. The pattern repeats
+ *  across at its own width: copies of its sides, up to `reach` twips past each edge, fill the box at each scale of the
+ *  zoom, so the zoom stays that of the movie. */
+const GROUND = { char: 13, reach: 2400 };
 
 /** The ticks of the band of Reimus, where the patterned panels are wider. */
 const BAND_TICKS = [2150, 2880];
@@ -328,6 +328,7 @@ export default defineMod({
     }).id;
 
     const extraArt = new Map<number, number>([
+      [GROUND.char, define(tileSides(shape(GROUND.char), GROUND.reach)).id],
       [51, define(extendMarisa(shape(51))).id],
       [HILLS, define(extendHills(shape(HILLS))).id],
       [SHRINE, define(extendShrine(shape(SHRINE))).id],
@@ -342,7 +343,7 @@ export default defineMod({
 
     const closeupHills = object({ char: extraArt.get(HILLS)!, depth: 5 });
 
-    const changes: { path: number[]; to: number | null; k: number; cx: number | null; even?: [number, number] }[] = [];
+    const changes: { path: number[]; to: number | null; k: number; cx: number | null }[] = [];
     const walk = (n: Instance, m: Matrix, path: number[], tick: number, s: Stretch | undefined) => {
       for (const c of n.children.values()) {
         if (!c.visible) continue;
@@ -354,14 +355,6 @@ export default defineMod({
           const force = FORCES.find((x) => tick >= x.from && tick <= x.to && x.chars.has(c.char));
           const lo = force?.side === 'lo' || onEdge(cm, ch.bounds, w.x0), hi = force?.side === 'hi' || onEdge(cm, ch.bounds, w.x1);
           to = lo && hi ? w.both : lo ? w.lo : hi ? w.hi : null;
-        }
-        if (COVERS.has(c.char) && ch?.kind === 'shape') {
-          const b = box(cm, ch.bounds), mid = (b.xmin + b.xmax) / 2, half = (b.xmax - b.xmin) / 2;
-          const need = Math.max(mid - FULL.x, FULL.x + FULL.width - mid) / half;
-          if (need > 1) {
-            const r = ch.bounds;
-            changes.push({ path: [...path, c.depth], to: null, k: need, cx: null, even: [(r.xmin + r.xmax) / 2, (r.ymin + r.ymax) / 2] });
-          }
         }
         const k = s?.chars.has(c.char) ? s.k : 1;
         if (to !== null || k !== 1) {
@@ -402,9 +395,8 @@ export default defineMod({
       }
       changes.length = 0;
       walk(f.root, IDENTITY, [], tick, STRETCHES.find((x) => tick >= x.from && tick <= x.to));
-      for (const { path, to, k, cx, even } of changes) {
+      for (const { path, to, k, cx } of changes) {
         f.edit({ path }, (o) => {
-          if (even) { o.matrix = scaled(o.matrix, k, even[0], even[1]); return; }
           if (to !== null) o.char = to;
           if (k === 1 || cx === null) return;
           // wider by k about the centre of the shape, which stays in place
