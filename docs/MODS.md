@@ -225,6 +225,7 @@ The movie was a part of the game Mesopotamia 04. It sent messages to the game, a
   - The wreath has 20 daisies on a wider oval, at the distance of the 16 of the movie. The zodiac has one more ring, the diamonds have one more column on each side, and the opening of the pink frames is wider. The nights with the moon have more stars at the sides (`NIGHTS`): copies of a star of the movie, which twinkle and move with it.
   - `STRIDES` lists what leaves or enters through the side of the picture. It goes a longer way, to the side of the box.
   - The lyric line stays on its bar. The bar is as much wider as the picture.
+  - The box starts a quarter of a pixel lower than the corner of the frame line, where the backgrounds start. Higher, the white stage shows as a light line at the top.
 
 ## The mods of iosys_d3_necromancer
 
