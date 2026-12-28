@@ -71,3 +71,25 @@ test('without lyrics the line goes, the switch shows "Lyric off" and the caption
   expect(caption([wide])).toBe(-440);
   expect(caption([clean, wide])).toBe(0);
 });
+
+test('Cirno swings on round the clock until the art is out of the 16:9 box', () => {
+  const doc = movie();
+  // a turn of 6 degrees a tick about (5000, 4000) that also grows, as the movie has it: gone after tick 2435
+  const turn = (n: number) => {
+    const k = 1.0064 ** n, r = (-6 * n * Math.PI) / 180, a = k * Math.cos(r), b = k * Math.sin(r);
+    return { a, b, c: -b, d: a, tx: Math.round(5000 - 4000 * a), ty: Math.round(4000 - 4000 * b) };
+  };
+  const frames: Frame[] = Array.from({ length: 2460 }, (_, f) => ({
+    ops: f < 2400 ? [] : f <= 2435
+      ? [{ op: 'place', depth: 20, move: f > 2400, ...(f > 2400 ? {} : { char: 5 }), matrix: turn(f - 2435) }]
+      : f === 2436 ? [{ op: 'remove', depth: 20 }] : [],
+  }));
+  const p = modPlayback({ ...doc, frameCount: frames.length, root: { frames } }, [wide]).player;
+  for (let tick = 2436; tick <= 2449; tick++) {
+    const m = p.at(tick).children.get(20.01)!.matrix, e = turn(tick - 2435);
+    for (const k of ['a', 'b', 'c', 'd'] as const) expect(m[k]).toBeCloseTo(e[k], 2);
+    expect(Math.abs(m.tx - e.tx)).toBeLessThan(40);
+    expect(Math.abs(m.ty - e.ty)).toBeLessThan(40);
+  }
+  expect(p.at(2450).children.get(20.01)).toBeUndefined();
+});

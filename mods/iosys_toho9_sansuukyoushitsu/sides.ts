@@ -34,15 +34,23 @@ const TRAVELS: readonly Travel[] = [
   { edge: 1746, from: 1747, to: 1749, depths: [52, 66] },
   // Eirin comes in at the explosion
   { edge: 2273, from: 2272, to: 2272, depths: [29, 38] },
-  // Cirno on the clock goes out, Cirno runs in beside Suwako
-  { edge: 2435, from: 2436, to: 2438, depths: [10, 22] },
+  // Cirno swings out round the clock, down through the lower left corner of the 16:9 box
+  { edge: 2435, from: 2436, to: 2449, depths: [10, 22], cycle: 6 },
+  // Cirno runs in beside Suwako
   { edge: 2525, from: 2524, to: 2524, depths: [22, 35] },
 ];
 
-/** `a` moved on by `n` ticks at the speed from `b` to `a`. */
+/** `a` moved on by `n` ticks: the step from `b` to `a`, `n` times more. A step that turns and grows stays on its curve. */
 function moved(a: Matrix, b: Matrix, n: number): Matrix {
-  const on = (k: keyof Matrix) => a[k] + n * (a[k] - b[k]);
-  return { a: on('a'), b: on('b'), c: on('c'), d: on('d'), tx: Math.round(on('tx')), ty: Math.round(on('ty')) };
+  const det = b.a * b.d - b.b * b.c;
+  const back: Matrix = {
+    a: b.d / det, b: -b.b / det, c: -b.c / det, d: b.a / det,
+    tx: (b.c * b.ty - b.d * b.tx) / det, ty: (b.b * b.tx - b.a * b.ty) / det,
+  };
+  const step = mul(a, back);
+  let m = a;
+  for (let i = 0; i < n; i++) m = mul(step, m);
+  return { ...m, tx: Math.round(m.tx), ty: Math.round(m.ty) };
 }
 
 /** The objects to add on each tick of `TRAVELS`. */
