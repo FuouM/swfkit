@@ -39,6 +39,11 @@ const STRETCH = new Set([
   // flashes and wipes over the whole stage
   137, 139, 142, 143, 257, 266, 282, 287, 319, 515, 553, 555, 574, 582,
 ]);
+/** The gradients of `STRETCH` that start a part of a px (up to 0.3 px) below the top of the stage, where a light line would
+ *  show: they stretch a little upright too. The stripes must not: their lines are on whole pixels. */
+const LOW = new Set([202, 251, 252]);
+const LOW_K = 1.004;
+const LOW_M = { ...STRETCH_M, d: LOW_K, ty: 3600 * (1 - LOW_K) };
 
 /** Shapes whose bands widen: the x of the centre of the stage in their space (twips) and the part of the width of
  *  the shape that a band spans at least (the bars of the game screen are two halves), or the paths that widen whole,
@@ -236,7 +241,7 @@ export default defineMod({
       f.swap(swaps);
       f.edit({ char: STRETCH }, (c) => {
         // a mask (the white panel of the manga) keeps its box, and so does a small copy (a letter, a panel)
-        if (c.clip === undefined && spans(c)) c.matrix = mul(STRETCH_M, c.matrix);
+        if (c.clip === undefined && spans(c)) c.matrix = mul(LOW.has(c.char) ? LOW_M : STRETCH_M, c.matrix);
       });
       f.edit({ char: nudged }, (c) => {
         c.matrix = mul(nudges.get(c.char)!, c.matrix);
