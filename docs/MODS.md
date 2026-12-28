@@ -258,6 +258,8 @@ These are places to look at, not errors: a door post is a seam, and a figure tha
   - `parts.ts` has the parts that no general rule gives: the next window of the room of Satori, the seats of the cinema, the bush, the hair and the dress of the sunset, the stocking.
   - The movie draws the room of Satori half clear. There, parts must not overlap.
   - The lyric line keeps its place, which is now in the bottom of the picture.
+  - What comes in from a side starts at the side of the wide picture (`ENTRIES`), and the camera that moves back into the room of Satori starts closer (`ZOOM`). Both stop at the tick and the place of the movie.
+  - The corridor that rushes by at the end is longer at both ends (`corridor` in `parts.ts`), because its loop starts again inside the wide picture.
 
 ## The mods of iosys_toho11_kyuukyokuyakinikurestaurant
 
