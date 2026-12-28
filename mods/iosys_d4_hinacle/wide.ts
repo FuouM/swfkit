@@ -24,7 +24,8 @@ import { BAR, GLYPHS, LINES, LYRIC, rimmed, SUB } from './sub';
 /** The middle of the stage and of the picture (twips). */
 const CX = 6400, CY = 4800;
 /** The 16:9 box of the height of the picture, and the one of the height of the stage (twips). */
-const PICTURE: Box = { x: CX - 6827, y: 960, width: 13654, height: 7680 };
+// The backgrounds of the movie start at y 965, under its frame line. A box from y 960 on shows a light line at the top.
+const PICTURE: Box = { x: CX - 6827, y: 965, width: 13654, height: 7680 };
 const STAGE: Box = { x: CX - 8533, y: 0, width: 17066, height: 9600 };
 /** What the 16:9 box shows more on each side of the picture (twips). */
 const SIDE = (PICTURE.width - 10240) / 2;
@@ -100,7 +101,7 @@ const ART: readonly [ids: readonly number[], make: (a: Art) => Art][] = [
   [[667], (a) => mirror(deeper(a, 3900, () => true), -5250, 5350)],
   [[668], (a) => mirror(onward(a, null, 5350, FAR), -5250, null)],
   [[669], land(-5250, null)],
-  [[533], land(-5250, 6830)],
+  [[533], (a) => mirror(deeper(a, 3800, (k) => k === 1), -5250, 6830)],
   [[673], land(-5310, 5350)],
   [[723, 740, 765], land(-5250, 5290)],
   [[928], land(-7680, 8145)],
@@ -218,7 +219,10 @@ const NIGHTS: readonly { from: number; to: number; of: number; stars: readonly S
 /** The scale by `k` about the point (`x`, `y`). */
 const about = (kx: number, ky: number, x: number, y: number): Matrix => ({ a: kx, b: 0, c: 0, d: ky, tx: x * (1 - kx), ty: y * (1 - ky) });
 /** The clip of the lyric line in the shots with the wreath: it has the place and the size on the screen that it has in the others. */
-const LYRIC_STAGE = about(STAGE.width / PICTURE.width, STAGE.height / PICTURE.height, CX, CY);
+const LYRIC_STAGE: Matrix = {
+  a: STAGE.width / PICTURE.width, b: 0, c: 0, d: STAGE.height / PICTURE.height,
+  tx: STAGE.x - (PICTURE.x * STAGE.width) / PICTURE.width, ty: STAGE.y - (PICTURE.y * STAGE.height) / PICTURE.height,
+};
 /** The texture of paper covers the box. */
 const PAPER_K = about(STAGE.width / 12800, STAGE.width / 12800, CX, CY);
 
