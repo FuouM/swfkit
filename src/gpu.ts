@@ -79,6 +79,9 @@ const boxMatrix = (b: Box, g = 0): Matrix => ({ a: b[2] - b[0] + 2 * g, b: 0, c:
 /** `m` with its translation in whole samples (the matrices here are in samples). */
 const onGrid = (m: Matrix): Matrix => gridMatrix(m, 1);
 
+/** `v` modulo `n`, from 0 up to `n` for a `v` below 0 too. */
+const mod = (v: number, n: number): number => ((v % n) + n) % n;
+
 /** The key of a frame for the span runs found ahead: its tick, view and px. */
 const runsKey = (tick: number, v: Matrix, px: number) => `${tick}|${v.a}|${v.b}|${v.c}|${v.d}|${v.tx}|${v.ty}|${px}`;
 
@@ -156,12 +159,9 @@ export class SwfGpuRenderer {
   readonly comp: THREE.WebGLRenderTarget;
   private textures: Textures;
   private edits = new Map<number, { key: string; cv: HTMLCanvasElement; tex: THREE.CanvasTexture }>();
-  /** The covered samples of fill paths (scan.ts) by path key, linear matrix and parity. */
+  /** The covered samples of fill paths (scan.ts) by path key, linear matrix and parity, and those of lines
+   *  (stroker.ts) by `L`, path key, linear matrix, place in a px and width (`stroke`). */
   private scans = new Map<string, Scan>();
-  /** The covered samples of the lines of this frame and of the frame before, by shape, path, ratio, whole matrix and
-   *  width. A line rounds its points with the whole matrix, so only a line that stays in place finds itself here. */
-  private strokes = new Map<string, ScanFill>();
-  private strokesBefore = new Map<string, ScanFill>();
   /** Colourless stencil draws of the rectangles of a fill. */
   private fillMarks = new Pool(() => makeDraw(VERT_RECT, FRAG_NONE, {}, false));
   /** Text bitmaps of advanced anti-aliased text (saffron.ts), each with its textures. */
@@ -264,14 +264,10 @@ export class SwfGpuRenderer {
   private textBase: readonly [number, number] | null = null;
   /** While `drawList` finds the span runs of the frame (spans.ts): the fills and lines go there and draw nothing. */
   private dry: SpanRuns | null = null;
-  /** While `prefetch` finds the fills and lines of a tick: the scans to send, by cache key (a line: `L` and its key in
-   *  `strokes`). Nothing draws. */
+  /** While `prefetch` finds the fills and lines of a tick: the scans to send, by cache key. Nothing draws. */
   private plan: Map<string, { job: ScanJob; get: () => [PathData, PathData?] }> | null = null;
   /** The pool of the last `prefetch`. */
   private pool: ScanPool | null = null;
-  /** Lines for frames to come (found by the workers, or kept from the frames drawn), by key in `strokes`, with the
-   *  frame they came in and the frame they are planned for. */
-  private linesAhead = new Map<string, { f: ScanFill; at: number; use: number }>();
   /** The span runs of a frame (one byte a px, spans.ts). `useRuns`: the frame being drawn has them in `runs`. Without
    *  them no bitmap fill takes the table path. */
   private runs: THREE.DataTexture | null = null;
@@ -385,10 +381,6 @@ export class SwfGpuRenderer {
     this.gl.autoClear = false;
     this.frame++;
     if (this.scanRects > SCAN_BUDGET) this.trimScans();
-    [this.strokesBefore, this.strokes] = [this.strokes, this.strokesBefore];
-    this.strokes.clear();
-    // lines found for frames that did not come (a seek)
-    if (this.frame % 64 === 0) for (const [k, e] of this.linesAhead) if (e.at < this.frame - 240) this.linesAhead.delete(k);
     if (this.saffrons.size > 256) this.dropSaffrons(() => true);
     this.target = this.comp;
     this.tm = 0;
@@ -487,10 +479,9 @@ export class SwfGpuRenderer {
   /** In `prefetch`: the frame that draws the planned tick. */
   private planUse = 0;
 
-  /** A scan of a worker for cache key `k` (`L` and a key: a line), for the frame `use`: it goes into the cache unless
-   *  the cache has the rows already. */
+  /** A scan of a worker for cache key `k`, for the frame `use`: it goes into the cache unless the cache has the rows
+   *  already. */
   private arrive(k: string, fill: ScanFill, use: number) {
-    if (k.startsWith('L')) { this.linesAhead.set(k.slice(1), { f: fill, at: this.frame, use }); return; }
     const e = this.scans.get(k);
     if (e && e.s.lo <= fill.lo && e.s.hi >= fill.hi) { e.used = Math.max(e.used, use); return; }
     if (e) { if (e.geo) dropRects(e.geo); this.scanRects -= e.s.rects.length >> 2; }
@@ -586,7 +577,7 @@ export class SwfGpuRenderer {
   /** Drops the cached geometry of character `id` (after its shape data or font glyphs changed). */
   invalidate(id: number) {
     this.pool?.forget(this.player.doc);
-    this.dropGeometry((k) => k.startsWith(`${id}:`) || k.startsWith(`f${id}:`) || k === `e${id}`);
+    this.dropGeometry((k) => k.startsWith(`${id}:`) || k.startsWith(`L${id}:`) || k.startsWith(`f${id}:`) || k === `e${id}`);
     const e = this.edits.get(id);
     if (e) { e.tex.dispose(); this.edits.delete(id); }
     const ch = this.player.char(id);
@@ -836,16 +827,25 @@ export class SwfGpuRenderer {
       if (p.type === 'bitmap' && cxPath(this.player.char(p.bitmap), cx) === 1) this.dry.need(e.s.box[1] + m.ty, e.s.box[3] + m.ty);
       return;
     }
-    if (c && c[3] === 255) {
-      // a fill drawn in this frame or the frame before draws again: it draws its geometry. A new fill can be gone in
-      // the next frame, and a geometry made for one draw costs more than the run
-      const again = e.geo !== null || e.drawn >= this.frame - 1;
-      e.drawn = this.frame;
-      if (again && e.s.rects.length >= OWN_DRAW * 4) this.solidFill(e, m.tx, m.ty, c);
-      else this.runSpans(e.s, m.tx, m.ty, c);
-      return;
-    }
-    this.coverFill(e, m.tx, m.ty, c, p, m, cx);
+    if (this.offTarget(e.s, m.tx, m.ty)) return;
+    if (c && c[3] === 255) this.opaque(e, m.tx, m.ty, c);
+    else this.coverFill(e, m.tx, m.ty, c, p, m, cx);
+  }
+
+  /** True when no sample of `s`, moved by `tx`, `ty` samples, is in the target (its margin counts). */
+  private offTarget(s: ScanFill, tx: number, ty: number): boolean {
+    const b = s.box, tm = this.tm;
+    return b[2] + tx <= -tm || b[0] + tx >= this.sw + tm || b[3] + ty <= -tm || b[1] + ty >= this.sh + tm;
+  }
+
+  /** Draws the rectangles of a fill or a line, moved by `tx`, `ty` samples, in the opaque colour `c`. A scan drawn in
+   *  this frame or the frame before draws again: it draws its geometry. A new scan can be gone in the next frame, and
+   *  a geometry made for one draw costs more than the run. */
+  private opaque(e: Scan, tx: number, ty: number, c: Rgba) {
+    const again = e.geo !== null || e.drawn >= this.frame - 1;
+    e.drawn = this.frame;
+    if (again && e.s.rects.length >= OWN_DRAW * 4) this.solidFill(e, tx, ty, c);
+    else this.runSpans(e.s, tx, ty, c);
   }
 
   /** An opaque solid fill of many rectangles, moved by `tx`, `ty` samples, in colour `c`: its own draw of the geometry
@@ -916,25 +916,28 @@ export class SwfGpuRenderer {
    *  went through, as the ticks between keep their own rows). */
   private want(key: string, path: () => [PathData, PathData?], m: Matrix, r: number) {
     const odd = Math.abs(m.tx) % 2;
-    const k = `${key}|${this.linear(m)}|${r}|${odd}`;
-    const lo = Math.floor(-this.tm - m.ty), hi = Math.ceil(this.sh + this.tm - m.ty);
+    this.wantRows(`${key}|${this.linear(m)}|${r}|${odd}`, m.ty, path, MIN_PREFETCH, (k, lo, hi) => (
+      { kind: 'fill', key: k, path: key, r, a: m.a, b: m.b, c: m.c, d: m.d, wide: this.stroker.edges.wide, odd, lo, hi }
+    ));
+  }
+
+  /** `want` of a fill or a line with cache key `k`, moved down by `ty` samples: `job` makes its job for rows `lo` to
+   *  `hi` - 1. A path of fewer than `least` numbers is left to the frame. */
+  private wantRows(k: string, ty: number, path: () => [PathData, PathData?], least: number, job: (k: string, lo: number, hi: number) => ScanJob) {
+    const lo = Math.floor(-this.tm - ty), hi = Math.ceil(this.sh + this.tm - ty);
     const e = this.scans.get(k);
-    // a fill planned for a tick to come is in use: the cache keeps it until then
+    // a scan planned for a tick to come is in use: the cache keeps it until then
     if (e && e.s.lo <= lo && e.s.hi >= hi) { e.used = Math.max(e.used, this.planUse); return; }
     const pad = this.sh >> 2, planned = this.plan!.get(k)?.job;
-    // the same fill at another place in this tick (the same linear matrix): one scan takes the rows of both
-    if (planned?.kind === 'fill') {
+    // the same path at another place in this tick (the same linear matrix): one scan takes the rows of both
+    if (planned) {
       planned.lo = Math.min(planned.lo, lo - pad);
       planned.hi = Math.max(planned.hi, hi + pad);
       return;
     }
     if (this.pool!.pending(this.player.doc, k)) return;
-    if (path()[0].length < MIN_PREFETCH) return;
-    const wlo = Math.min(lo - pad, e?.s.lo ?? Infinity), whi = Math.max(hi + pad, e?.s.hi ?? -Infinity);
-    this.plan!.set(k, {
-      job: { kind: 'fill', key: k, path: key, r, a: m.a, b: m.b, c: m.c, d: m.d, wide: this.stroker.edges.wide, odd, lo: wlo, hi: whi },
-      get: path,
-    });
+    if (path()[0].length < least) return;
+    this.plan!.set(k, { job: job(k, Math.min(lo - pad, e?.s.lo ?? Infinity), Math.max(hi + pad, e?.s.hi ?? -Infinity)), get: path });
   }
 
   /** The covered samples of a fill path (scan.ts) under the linear part of `m` and the parity of its x translation
@@ -943,13 +946,21 @@ export class SwfGpuRenderer {
    *  rows it had, so a fill that moves finds itself again. */
   private scan(key: string, path: () => [PathData, PathData?], m: Matrix, r: number): Scan {
     const odd = Math.abs(m.tx) % 2;
-    const k = `${key}|${this.linear(m)}|${r}|${odd}`;
+    return this.cached(`${key}|${this.linear(m)}|${r}|${odd}`, m.ty, () => path()[0].length >= MIN_PREFETCH, (lo, hi) => {
+      const [a, b] = path();
+      return scanFill(a, b, r, m.a, m.b, m.c, m.d, this.stroker.edges.wide, odd, lo, hi);
+    });
+  }
+
+  /** The scan with cache key `k` for a target moved up by `ty` samples. `find` finds rows `lo` to `hi` - 1 when the
+   *  cache does not have them. `ahead`: true when the workers scan this path ahead (`want`); a small path scans fast
+   *  enough in the frame. */
+  private cached(k: string, ty: number, ahead: () => boolean, find: (lo: number, hi: number) => ScanFill): Scan {
     // the rows of the target in local samples (a glyph can have a translation in parts of a sample)
-    const lo = Math.floor(-this.tm - m.ty), hi = Math.ceil(this.sh + this.tm - m.ty);
+    const lo = Math.floor(-this.tm - ty), hi = Math.ceil(this.sh + this.tm - ty);
     let e = this.scans.get(k);
     if (!e || e.s.lo > lo || e.s.hi < hi) {
-      // the workers scan the large paths ahead (`want`); a small path scans fast enough here
-      if (this.probe && path()[0].length >= MIN_PREFETCH) { this.missing = true; return NO_SCAN; }
+      if (this.probe && ahead()) { this.missing = true; return NO_SCAN; }
       let wlo = lo, whi = hi;
       if (e) {
         wlo = Math.min(lo - (this.sh >> 2), e.s.lo);
@@ -957,8 +968,7 @@ export class SwfGpuRenderer {
         if (e.geo) dropRects(e.geo);
         this.scanRects -= e.s.rects.length >> 2;
       }
-      const [a, b] = path();
-      e = { s: scanFill(a, b, r, m.a, m.b, m.c, m.d, this.stroker.edges.wide, odd, wlo, whi), geo: null, used: 0, drawn: -2 };
+      e = { s: find(wlo, whi), geo: null, used: 0, drawn: -2 };
       this.scans.set(k, e);
       this.scanRects += e.s.rects.length >> 2;
       this.pool?.drop(this.player.doc, k, e.s.lo, e.s.hi);
@@ -1014,62 +1024,42 @@ export class SwfGpuRenderer {
     const grad = l.fill && l.fill.type !== 'solid' && l.fill.type !== 'bitmap' ? l.fill : undefined;
     const c = solidColor(l.color, cx);
     if (!grad && c[3] === 0) return;
-    const w = lineWidth(l, m, px);
-    const key = `${s.id}:${k}|${r}|${this.linear(m)}|${m.tx}|${m.ty}|${w}`;
-    const ahead = this.linesAhead.get(key);
-    let f = this.strokes.get(key) ?? this.strokesBefore.get(key) ?? ahead?.f;
-    // only the rows of the target
-    const lo = -this.tm, hi = this.sh + this.tm;
-    const found = !!f && f.lo <= lo && f.hi >= hi;
+    const w = lineWidth(l, m, px), pen = this.player.pen;
+    // the outline is found at the place of the line in its px: a move by whole px (SS samples) moves it unchanged
+    const x = m.tx - mod(m.tx, SS), y = m.ty - mod(m.ty, SS);
+    const at: Matrix = { a: m.a, b: m.b, c: m.c, d: m.d, tx: m.tx - x, ty: m.ty - y };
+    const name = `${s.id}:${k}`, key = `L${name}|${r}|${this.linear(m)}|${at.tx}|${at.ty}|${w}`;
+    const path = (): [PathData, PathData?] => [s.paths[k]!.path, endOf(s, k)], t = penWidth(w, l.pixelHinting, m, pen);
+    // a line costs more than a fill of as many points (joins, caps, both sides): the workers take every line
     if (this.plan) {
-      // a line found already stays for the planned frame: the lines of this frame and of the frame before go on the
-      // next frames (a line that leaves the frame and comes back would be gone)
-      if (found) {
-        this.linesAhead.set(key, { f: f!, at: this.frame, use: Math.max(ahead?.use ?? 0, this.planUse) });
-        return;
-      }
-      // a line costs more than a fill of as many points (joins, caps, both sides): every line goes
-      const path = s.paths[k]!.path;
-      if (this.plan.has(`L${key}`) || this.pool!.pending(this.player.doc, `L${key}`)) return;
-      this.plan.set(`L${key}`, {
-        job: {
-          kind: 'line', key: `L${key}`, path: `${s.id}:${k}`, r, lo, hi, m: { a: m.a, b: m.b, c: m.c, d: m.d, tx: m.tx, ty: m.ty },
-          t: penWidth(w, l.pixelHinting, m, this.player.pen), pen: this.player.pen, version: this.player.doc.swfVersion,
-          shape: { join: l.join, miter: l.miter, startCap: l.startCap, endCap: l.endCap, noClose: l.noClose, pixelHinting: l.pixelHinting },
-        },
-        get: () => [path, endOf(s, k)],
-      });
+      this.wantRows(key, y, path, 0, (id, lo, hi) => ({
+        kind: 'line', key: id, path: name, r, lo, hi, m: at, t, pen, version: this.player.doc.swfVersion,
+        shape: { join: l.join, miter: l.miter, startCap: l.startCap, endCap: l.endCap, noClose: l.noClose, pixelHinting: l.pixelHinting },
+      }));
       return;
     }
-    if (this.probe) {
-      if (!f || !found) { this.missing = true; return; }
-    } else if (ahead && ahead.use <= this.frame) this.linesAhead.delete(key);
-    if (!f || !found) {
-      const st = this.stroker;
+    const e = this.cached(key, y, () => true, (lo, hi) => {
+      const st = this.stroker, [a, b] = path();
       st.edges.clear(lo, hi);
-      const pen = this.player.pen;
-      st.stroke(s.paths[k]!.path, endOf(s, k), r, m, penWidth(w, l.pixelHinting, m, pen), l, pen);
-      f = st.edges.fill(true);
-      this.pool?.drop(this.player.doc, `L${key}`, lo, hi);
-    }
-    this.strokes.set(key, f);
+      st.stroke(a, b, r, at, t, l, pen);
+      return st.edges.fill(true);
+    });
+    const f = e.s;
     if (!f.rects.length) return;
-    if (this.dry) { this.dry.layer(f.rects, 0, 0, !grad && c[3] === 255); return; }
-    if (grad) {
-      this.line(f);
-      this.paintBox(boxMatrix(f.box, 0), grad, m, cx);
-    } else if (c[3] === 255) this.runSpans(f, 0, 0, c);
-    else {
-      this.line(f);
-      this.flat(boxMatrix(f.box, 0), c);
-    }
+    if (this.dry) { this.dry.layer(f.rects, x, y, !grad && c[3] === 255); return; }
+    if (this.offTarget(f, x, y)) return;
+    if (!grad && c[3] === 255) { this.opaque(e, x, y, c); return; }
+    this.line(f, x, y);
+    const bm = boxMatrix([f.box[0] + x, f.box[1] + y, f.box[2] + x, f.box[3] + y]);
+    if (grad) this.paintBox(bm, grad, m, cx);
+    else this.flat(bm, c);
   }
 
-  /** The rectangles of a line set the coverage bit. A cover over their box paints it. */
-  private line(f: ScanFill) {
+  /** The rectangles of a line, moved by `tx`, `ty` samples, set the coverage bit. A cover over their box paints it. */
+  private line(f: ScanFill, tx: number, ty: number) {
     const s = this.lines.next();
     upload(s, f.rects.length / 4, 1024, f.rects);
-    setMatrix(s.mesh, IDENTITY);
+    setMatrix(s.mesh, { a: 1, b: 0, c: 0, d: 1, tx, ty });
     this.push(s);
   }
 
