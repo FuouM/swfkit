@@ -321,3 +321,35 @@ test('a row of a bitmap fill has the colours of its px', () => {
     rows(p, -4, 40);
   }
 });
+
+test('large shapes give each sample its rule: their whole px go in stretches', () => {
+  const rnd = random(10), w = 90, h = 6, t = new Samples(), solid = new SolidPaint();
+  t.reset(0, 0, w, h);
+  const want = new Uint8ClampedArray(w * h * SS * SS * 4);
+  for (let k = 0; k < 120; k++) {
+    // one or two long spans in each row of samples, with ends that move
+    const rects: number[] = [];
+    let a = rnd(60), b = a + 60 + rnd(260);
+    for (let y = rnd(4); y < h * SS; ) {
+      const n = 1 + rnd(rnd(4) ? 2 : 9);
+      rects.push(a, y, b, y + n);
+      if (rnd(2) && b < 340) rects.push(b + 1 + rnd(8), y, 357, y + n);
+      y += n;
+      a = Math.max(0, a + rnd(9) - 4 + (rnd(9) ? 0 : 60));
+      b = Math.min(350, Math.max(a + 1, b + rnd(9) - 4 - (rnd(9) ? 0 : 90)));
+    }
+    const p = rnd(3) ? solid.set(...colour(rnd)) : new Speckle(rnd(1e6), false), c = p.c, shape = Float32Array.from(rects);
+    cover(t, shape, 0, 0, 0, p);
+    for (let i = 0; i < shape.length; i += 4) for (let y = shape[i + 1]!; y < Math.min(shape[i + 3]!, h * SS); y++) for (let x = shape[i]!; x < shape[i + 2]!; x++) {
+      p.at(x >> 2, y >> 2);
+      for (let o = (y * w * SS + x) * 4, n = 0; n < 4; n++) want[o + n] = c[n]! + ((want[o + n]! * (256 - c[3]!)) >> 8);
+    }
+    if (k % 10 < 9) continue;
+    const got = new Uint8ClampedArray(want.length);
+    for (let y = 0; y < h * SS; y++) for (let x = 0; x < w * SS; x++) {
+      const q = (y >> 2) * w + (x >> 2), v = t.blocks[q] ? t.pool[t.blocks[q]! * 16 + (y & 3) * 4 + (x & 3)]! : t.px[q]!, o = (y * w * SS + x) * 4;
+      for (let n = 0; n < 4; n++) got[o + n] = (v >>> (n * 8)) & 255;
+    }
+    expect(got).toEqual(want);
+  }
+});

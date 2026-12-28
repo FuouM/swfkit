@@ -95,6 +95,8 @@ export class SwfRenderer {
   private bitmap = new BitmapPaint();
   private textPaint = new TextPaint();
   private groupCx = new CxBytes();
+  /** The frame that `begin` starts covers all its px, so it takes none from the context. */
+  private fresh = false;
   /** The px of the frame for `putImageData`. */
   private out: ImageData | null = null;
   private outCanvas = document.createElement('canvas');
@@ -120,8 +122,12 @@ export class SwfRenderer {
     const x0 = Math.max(0, Math.round(r.xmin)), y0 = Math.max(0, Math.round(r.ymin));
     const x1 = Math.min(ctx.canvas.width, Math.round(r.xmax)), y1 = Math.min(ctx.canvas.height, Math.round(r.ymax));
     if (x1 <= x0 || y1 <= y0) return;
-    this.begin(ctx, x0, y0, x1 - x0, y1 - y0);
     const [cr, cg, cb, ca] = solidColor(cxColor(doc.background), undefined);
+    // an opaque stage over every sample of the box: what the context shows now does not count (reading it back is slow)
+    const all = Math.ceil(r.xmin * SS - 0.5) <= x0 * SS && Math.ceil(r.ymin * SS - 0.5) <= y0 * SS && Math.ceil(r.xmax * SS - 0.5) >= x1 * SS && Math.ceil(r.ymax * SS - 0.5) >= y1 * SS;
+    this.fresh = ca === 255 && all;
+    this.begin(ctx, x0, y0, x1 - x0, y1 - y0);
+    this.fresh = false;
     fillBox(this.frame, r.xmin * SS, r.ymin * SS, r.xmax * SS, r.ymax * SS, this.solid.set(cr, cg, cb, ca));
     this.rootView = scaled(view, SS);
     this.list(this.player.at(tick), view, px);
@@ -160,7 +166,7 @@ export class SwfRenderer {
     this.cw = ctx.canvas.width;
     this.ch = ctx.canvas.height;
     this.frame.reset(x, y, w, h);
-    this.frame.load(ctx.getImageData(x, y, w, h).data);
+    if (!this.fresh) this.frame.load(ctx.getImageData(x, y, w, h).data);
     this.target = this.frame;
     this.level = 0;
     this.textBase = null;
