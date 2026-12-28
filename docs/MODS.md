@@ -239,6 +239,7 @@ The movie was a part of the game Mesopotamia 04. It sent messages to the game, a
   - The lyric line keeps its place, which is now in the bottom of the picture.
   - What comes in from a side starts at the side of the wide picture (`ENTRIES`), and the camera that moves back into the room of Satori starts closer (`ZOOM`). Both stop at the tick and the place of the movie.
   - The corridor that rushes by at the end is longer at both ends (`corridor` in `parts.ts`), because its loop starts again inside the wide picture.
+
 ## The mods of iosys_toho11_kyuukyokuyakinikurestaurant
 
 - `english`: the movie draws all texts as shapes. The mod puts an English shape in place of each of them with `replace`, so the objects keep their id, place and motion. `labels.ts` has the tools: `erase` takes the glyphs and their holes out of a label, `seal` sets the seal of the restaurant (aprons, curtain, framed sign), `bottles` finds the three columns of a bottle label and their turn. The album cover on the end card is a bitmap and stays as it is.
