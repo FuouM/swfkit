@@ -55,22 +55,46 @@ export function filterRect(filters: Filter[] | undefined, s: number): number {
   return pad;
 }
 
-/** One pass of a box blur of width `w` px along x (`step` 1) or y (`step` = the row length) on a plane of `n`
- *  values in lines of `len` values `stride` apart. The box is centred on the px: a px inside it counts 1, the px at
- *  each end counts the part of it that the box covers. The result is rounded down. */
-function boxPass(src: Uint8Array, dst: Uint8Array, lines: number, len: number, stride: number, step: number, w: number) {
+/** One pass of a box blur of width `w` px along x on a plane of rows of `width` values. The box is centred on the px: a
+ *  px inside it counts 1, the px at each end counts the part of it that the box covers. The result is rounded down.
+ *  The whole px of the box are a running sum (whole numbers, so it stays exact), whatever the width of the box. */
+function boxRows(src: Uint8Array, dst: Uint8Array, width: number, height: number, w: number) {
   const r = (w - 1) / 2, full = Math.floor(r), part = r - full;
-  for (let l = 0; l < lines; l++) {
-    const o = l * stride;
-    for (let i = 0; i < len; i++) {
-      let s = 0;
-      const a = Math.max(0, i - full), b = Math.min(len - 1, i + full);
-      for (let k = a; k <= b; k++) s += src[o + k * step]!;
+  for (let y = 0; y < height; y++) {
+    const o = y * width, end = o + width;
+    let sum = 0;
+    for (let k = o, e = Math.min(end, o + full); k < e; k++) sum += src[k]!;
+    for (let i = o; i < end; i++) {
+      // sum: the px i - full .. i + full of the row
+      const inn = i + full, out = i - full - 1;
+      if (inn < end) sum += src[inn]!;
+      if (out >= o) sum -= src[out]!;
+      let s = sum;
       if (part > 0) {
-        if (i - full - 1 >= 0) s += part * src[o + (i - full - 1) * step]!;
-        if (i + full + 1 < len) s += part * src[o + (i + full + 1) * step]!;
+        if (out >= o) s += part * src[out]!;
+        if (inn + 1 < end) s += part * src[inn + 1]!;
       }
-      dst[o + i * step] = Math.floor(s / w + 1e-9);
+      dst[i] = Math.floor(s / w + 1e-9);
+    }
+  }
+}
+
+/** The pass of `boxRows` along y: a running sum for each column, row by row (the px of a row lie together in memory). */
+function boxColumns(src: Uint8Array, dst: Uint8Array, width: number, height: number, w: number) {
+  const r = (w - 1) / 2, full = Math.floor(r), part = r - full;
+  const sums = new Int32Array(width);
+  for (let y = 0, e = Math.min(height, full); y < e; y++) for (let x = 0, k = y * width; x < width; x++, k++) sums[x]! += src[k]!;
+  for (let y = 0; y < height; y++) {
+    const o = y * width, inn = y + full, out = y - full - 1;
+    if (inn < height) for (let x = 0, k = inn * width; x < width; x++, k++) sums[x]! += src[k]!;
+    if (out >= 0) for (let x = 0, k = out * width; x < width; x++, k++) sums[x]! -= src[k]!;
+    // the px at the ends of the box (a row outside the plane adds nothing)
+    const above = part > 0 && out >= 0 ? out * width : -1, below = part > 0 && inn + 1 < height ? (inn + 1) * width : -1;
+    for (let x = 0; x < width; x++) {
+      let s = sums[x]!;
+      if (above >= 0) s += part * src[above + x]!;
+      if (below >= 0) s += part * src[below + x]!;
+      dst[o + x] = Math.floor(s / w + 1e-9);
     }
   }
 }
@@ -81,17 +105,17 @@ export function boxBlur(plane: Uint8Array, width: number, height: number, wx: nu
   if (!blurs(wx, wy)) return plane;
   const bufs = [new Uint8Array(plane.length), new Uint8Array(plane.length)];
   let src: Uint8Array = plane, k = 0;
-  const pass = (lines: number, len: number, stride: number, step: number, w: number) => {
+  const pass = (run: typeof boxRows, w: number) => {
     if (w <= BLUR_MIN) return;
     for (let p = 0; p < passes; p++) {
       const dst = bufs[k]!;
-      boxPass(src, dst, lines, len, stride, step, w);
+      run(src, dst, width, height, w);
       src = dst;
       k ^= 1;
     }
   };
-  pass(height, width, width, 1, wx);
-  pass(width, height, 1, width, wy);
+  pass(boxRows, wx);
+  pass(boxColumns, wy);
   return src;
 }
 
@@ -121,12 +145,24 @@ export function shadowTaps(angle: number, distance: number, s: number): ShadowTa
 
 /** The alpha plane of a shadow: the (blurred) alpha plane moved by the taps. Outside the plane the alpha is 0. */
 export function shadowAlpha(alpha: Uint8Array, width: number, height: number, t: ShadowTaps): Uint8Array {
-  const out = new Uint8Array(alpha.length);
-  const at = (x: number, y: number) => (x < 0 || y < 0 || x >= width || y >= height ? 0 : alpha[y * width + x]!);
+  const out = new Uint8Array(alpha.length), { near, left, up, far } = t;
   for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const sx = x - t.ix, sy = y - t.iy;
-      out[y * width + x] = (at(sx - 1, sy - 1) * t.far + at(sx, sy - 1) * t.up + at(sx - 1, sy) * t.left + at(sx, sy) * t.near) >> 8;
+    // the rows of the source px and of the px above it, -1 outside the plane
+    const sy = y - t.iy, row = sy >= 0 && sy < height ? sy * width : -1, over = sy >= 1 && sy <= height ? (sy - 1) * width : -1;
+    if (row < 0 && over < 0) continue;
+    const x0 = Math.max(0, t.ix), x1 = Math.min(width, width + t.ix + 1);
+    for (let x = x0, o = y * width + x0; x < x1; x++, o++) {
+      const sx = x - t.ix, here = sx < width, before = sx > 0;
+      let v = 0;
+      if (over >= 0) {
+        if (before) v += alpha[over + sx - 1]! * far;
+        if (here) v += alpha[over + sx]! * up;
+      }
+      if (row >= 0) {
+        if (before) v += alpha[row + sx - 1]! * left;
+        if (here) v += alpha[row + sx]! * near;
+      }
+      out[o] = v >> 8;
     }
   }
   return out;
@@ -167,16 +203,22 @@ export function shadowPlanes(p: Uint8Array[], width: number, height: number, f: 
   const s88 = strength88(f.strength), ca = f.color[3];
   const col = [mul255(f.color[0], ca), mul255(f.color[1], ca), mul255(f.color[2], ca), ca];
   const alone = f.knockout || (f.type === 'dropShadow' && f.hideObject);
-  for (let i = 0; i < n; i++) {
-    const a = strong(shadow[i]!, s88), sa = alpha[i]!, ga = mul255(ca, a);
-    for (let c = 0; c < 4; c++) {
-      const g = mul255(col[c]!, a), v = p[c]![i]!;
-      let o: number;
-      if (f.inner) o = alone ? mul255(g, sa) : c === 3 ? sa : mul255(g, sa) + mul255(v, 255 - ga);
-      else if (f.knockout) o = mul255(g, 255 - sa);
-      else if (alone) o = g;
-      else o = v + under(g, sa);
-      p[c]![i] = Math.min(255, o);
+  // the colour of the glow for each value of the shadow plane: a px then takes no product of its strength and colour
+  const lit = col.map((v) => Uint8Array.from({ length: 256 }, (_, a) => mul255(v, strong(a, s88))));
+  const la = lit[3]!;
+  for (let c = 0; c < 4; c++) {
+    // channel 3 goes last: the others read the alpha of the object
+    const q = p[c]!, l = lit[c]!;
+    if (f.inner) {
+      if (alone) for (let i = 0; i < n; i++) q[i] = mul255(l[shadow[i]!]!, alpha[i]!);
+      else if (c < 3) for (let i = 0; i < n; i++) q[i] = Math.min(255, mul255(l[shadow[i]!]!, alpha[i]!) + mul255(q[i]!, 255 - la[shadow[i]!]!));
+    } else if (f.knockout) for (let i = 0; i < n; i++) q[i] = mul255(l[shadow[i]!]!, 255 - alpha[i]!);
+    else if (alone) for (let i = 0; i < n; i++) q[i] = l[shadow[i]!]!;
+    else {
+      for (let i = 0; i < n; i++) {
+        const g = l[shadow[i]!]!;
+        if (g) q[i] = Math.min(255, q[i]! + ((g * (256 - alpha[i]!)) >> 8));
+      }
     }
   }
 }
