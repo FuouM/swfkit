@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import wide, { boxAt } from '../mods/chirumiru/wide';
+import wide, { boxAt, ENTRIES } from '../mods/chirumiru/wide';
 
 describe('the boxes of chirumiru wide', () => {
   const ticks = Array.from({ length: 3800 }, (_, t) => t);
@@ -44,5 +44,14 @@ describe('the boxes of chirumiru wide', () => {
       2732, 2800, 2812, 2856, 2892, 2936, 2973, 3531, 3552, 3613, 3636, 3681];
     const changes = ticks.filter((t) => t > 0 && !Bun.deepEquals(boxAt(t), boxAt(t - 1)));
     expect(changes.filter((t) => !cuts.includes(t))).toEqual([]);
+  });
+
+  test('what comes in from the edge of the band starts outside the box', () => {
+    for (const { from, to, axis, by } of ENTRIES) {
+      const b = boxAt(from), at = `tick ${from}`;
+      // the band starts at x 0 and y 48 px: the box shows this much more there
+      expect(-by * 20, at).toBeGreaterThan(axis === 'tx' ? -b.x : 960 - b.y);
+      expect(boxAt(to), at).toEqual(b);
+    }
   });
 });

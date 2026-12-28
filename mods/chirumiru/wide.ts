@@ -92,6 +92,13 @@ const LOWERED: readonly { from: number; to: number; chars: ReadonlySet<number>; 
   { from: 2557, to: 2592, chars: new Set([683, 684]), depths: [159, 159], dy: 46 },
   { from: 2593, to: 2648, chars: new Set([712]), depths: [154, 173], dy: 46 },
 ];
+/** What comes in from outside the band and starts just past its edge, so the wide picture would show it at once: at the
+ *  first tick the root objects `depths` start `by` px further out, and they stop at the same tick and place as in the
+ *  movie. `axis`: the way they move, `at0` and `at1`: the first and the last place of the first of them (px). */
+export const ENTRIES: readonly { from: number; to: number; depths: readonly number[]; axis: 'tx' | 'ty'; at0: number; at1: number; by: number }[] = [
+  { from: 1655, to: 1663, depths: [169, 170, 171], axis: 'tx', at0: -131.55, at1: 256.45, by: -52 }, // the brain of Cirno with its words
+  { from: 1973, to: 1982, depths: [130], axis: 'ty', at0: -96, at1: 192, by: -54 }, // the curtain
+];
 /** The box that tick `tick` shows. */
 export function boxAt(tick: number): Box {
   return FRAMES.find((o) => tick >= o.from && tick <= o.to)?.box ?? PICTURE;
@@ -800,6 +807,12 @@ export default defineMod({
         for (const c of f.root.children.values()) if (l.chars.has(c.char) || (l.depths && c.depth >= l.depths[0] && c.depth <= l.depths[1])) depths.push(c.depth);
         for (const d of depths) f.edit({ path: [d] }, (c) => { c.matrix = { ...c.matrix, tx: c.matrix.tx + (l.dx ?? 0) * 20, ty: c.matrix.ty + l.dy * 20 }; });
         depths.length = 0;
+      }
+      for (const { from, to, depths: ds, axis: way, at0, at1, by } of ENTRIES) {
+        const first = tick >= from && tick <= to ? f.at([ds[0]!]) : undefined;
+        if (!first) continue;
+        const d = (by * (at1 * 20 - first.matrix[way])) / (at1 - at0);
+        for (const depth of ds) f.edit({ path: [depth] }, (c) => { c.matrix = { ...c.matrix, [way]: c.matrix[way] + d }; });
       }
       f.swap(swaps);
       const shown = boxAt(tick);
