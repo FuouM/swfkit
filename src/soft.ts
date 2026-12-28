@@ -173,10 +173,13 @@ export class Samples {
 
   /** The px of the box as straight RGBA bytes for `putImageData`: the mean of the samples, alpha divided out. */
   straight(out: Uint8ClampedArray) {
-    const n = this.w * this.h, dst = new Int32Array(out.buffer, out.byteOffset, n);
+    const n = this.w * this.h, dst = new Int32Array(out.buffer, out.byteOffset, n), { px, blocks } = this;
+    dst.set(px.length === n ? px : px.subarray(0, n));
+    for (let p = nextBlock(blocks, 0, n); p < n; p = nextBlock(blocks, p + 1, n)) dst[p] = this.mean(p);
     for (let p = 0; p < n; p++) {
-      const v = this.mean(p), a = v >>> 24;
-      dst[p] = a === 255 ? v : a === 0 ? 0 : pack(
+      const v = dst[p]!, a = v >>> 24;
+      if (a === 255) continue;
+      dst[p] = a === 0 ? 0 : pack(
         Math.min(255, Math.round(((v & 255) * 255) / a)), Math.min(255, Math.round((((v >> 8) & 255) * 255) / a)),
         Math.min(255, Math.round((((v >> 16) & 255) * 255) / a)), a,
       );
@@ -188,12 +191,31 @@ export class Samples {
  *  exclusive). */
 let markY0 = 0, markY1 = 0;
 let firsts = new Int32Array(0), lasts = new Int32Array(0);
+/** The core of each row: a stretch of whole px (first inclusive, last exclusive) that the marks leave out. It is empty
+ *  when both are 0. `coreRows`: the sample rows that it has so far. */
+let coreA = new Int32Array(0), coreB = new Int32Array(0), coreRows = new Int32Array(0);
+/** The least px of a core. */
+const CORE = 16;
+
+/** The first sample of all rows of a px (`DOWN`). */
+const WHOLE = 0x1111;
+
+/** Adds the samples `m` to the marks of the px a to b - 1. */
+function orBits(bits: Uint16Array, a: number, b: number, m: number) {
+  if (m === ALL && b - a > 16) bits.fill(ALL, a, b);
+  else for (let p = a; p < b; p++) bits[p]! |= m;
+}
 
 /** Marks the samples of the rectangles `rects` (scan.ts: x0, y0, x1, y1) moved by `tx`, `ty` and cut to the clip of `t`
- *  in `bits`, a plane of `t` with one 16-bit number a px. Sets the rows and the px of them that hold the marks. */
-function mark(t: Samples, bits: Uint16Array, rects: Float32Array, tx: number, ty: number) {
+ *  in `bits`, a plane of `t` with one 16-bit number a px. Sets the rows and the px of them that hold the marks.
+ *  `cores`: the long stretch of whole px in the middle of a row, where all its sample rows are covered, becomes the
+ *  core of the row and gets no marks. A large shape then costs a paint its edges and one fill a row. */
+function mark(t: Samples, bits: Uint16Array, rects: Float32Array, tx: number, ty: number, cores: boolean) {
   const h = t.h, w = t.w;
-  if (firsts.length < h) { firsts = new Int32Array(h); lasts = new Int32Array(h); }
+  if (firsts.length < h) {
+    firsts = new Int32Array(h); lasts = new Int32Array(h);
+    coreA = new Int32Array(h); coreB = new Int32Array(h); coreRows = new Int32Array(h);
+  }
   const first = firsts, last = lasts, ox = t.x * SS, oy = t.y * SS;
   const cx0 = t.cx0 - ox, cy0 = t.cy0 - oy, cx1 = t.cx1 - ox, cy1 = t.cy1 - oy;
   tx -= ox;
@@ -206,8 +228,8 @@ function mark(t: Samples, bits: Uint16Array, rects: Float32Array, tx: number, ty
     const r0 = y0 >> 2, r1 = (y1 - 1) >> 2, a = x0 >> 2, b = (x1 - 1) >> 2;
     // rows of px that no rectangle touched yet
     if (Y0 >= Y1) { Y0 = r0; Y1 = r0; }
-    while (Y0 > r0) { Y0--; first[Y0] = w; last[Y0] = 0; }
-    while (Y1 <= r1) { first[Y1] = w; last[Y1] = 0; Y1++; }
+    while (Y0 > r0) { Y0--; first[Y0] = w; last[Y0] = 0; coreRows[Y0] = 0; }
+    while (Y1 <= r1) { first[Y1] = w; last[Y1] = 0; coreRows[Y1] = 0; Y1++; }
     const left = ACROSS[(x0 & 3) * 8 + (a === b ? ((x1 - 1) & 3) + 1 : SS)]!, right = ACROSS[((x1 - 1) & 3) + 1]!;
     for (let Y = r0; Y <= r1; Y++) {
       const down = DOWN[(Y === r0 ? y0 & 3 : 0) * 8 + (Y === r1 ? ((y1 - 1) & 3) + 1 : SS)]!, o = Y * w;
@@ -216,10 +238,28 @@ function mark(t: Samples, bits: Uint16Array, rects: Float32Array, tx: number, ty
       bits[o + a]! |= left * down;
       if (a === b) continue;
       bits[o + b]! |= right * down;
-      const m = 15 * down;
-      if (m === ALL && b - a > 16) bits.fill(ALL, o + a + 1, o + b);
-      else for (let p = o + a + 1; p < o + b; p++) bits[p]! |= m;
+      const m = 15 * down, rows = coreRows[Y]!;
+      if (cores && b - a > CORE && rows !== WHOLE) {
+        if (rows === 0) { coreA[Y] = a + 1; coreB[Y] = b; coreRows[Y] = down; continue; }
+        // the core goes on where both have it, and the rest of the two gets marks
+        const from = coreA[Y]!, to = coreB[Y]!, A = Math.max(from, a + 1), B = Math.min(to, b);
+        if (B - A >= CORE) {
+          orBits(bits, o + from, o + A, 15 * rows);
+          orBits(bits, o + B, o + to, 15 * rows);
+          orBits(bits, o + a + 1, o + A, m);
+          orBits(bits, o + B, o + b, m);
+          coreA[Y] = A; coreB[Y] = B; coreRows[Y] = rows | down;
+          continue;
+        }
+      }
+      orBits(bits, o + a + 1, o + b, m);
     }
+  }
+  // a core without all its sample rows is no core
+  for (let Y = Y0; Y < Y1; Y++) {
+    if (coreRows[Y] === WHOLE) continue;
+    if (coreRows[Y] !== 0) orBits(bits, Y * w + coreA[Y]!, Y * w + coreB[Y]!, 15 * coreRows[Y]!);
+    coreA[Y] = coreB[Y] = 0;
   }
   markY0 = Y0;
   markY1 = Y1;
@@ -265,8 +305,8 @@ function textOver(c: Int32Array, k: Int32Array, d: number): number {
  *  the GPU renderer: `s` over the sample in bytes (s + ((d * (256 - s.a)) >> 8)), or a text px as `textByte` of
  *  saffron.ts blends it with the density of each channel. */
 export function cover(t: Samples, rects: Float32Array, tx: number, ty: number, level: number, p: Paint) {
-  mark(t, t.bits, rects, tx, ty);
   const { bits, w } = t, mask = level ? t.masks[level]! : null;
+  mark(t, bits, rects, tx, ty, mask === null && p.density === null);
   let color = 0;
   if (p.solid) {
     p.at(0, 0);
@@ -274,10 +314,21 @@ export function cover(t: Samples, rects: Float32Array, tx: number, ty: number, l
     color = pack(c[0]!, c[1]!, c[2]!, c[3]!);
   } else if (line.length < w) line = new Int32Array(w);
   for (let Y = markY0; Y < markY1; Y++) {
-    const o = Y * w, e = o + lasts[Y]!;
+    const o = Y * w, e = o + lasts[Y]!, ca = o + coreA[Y]!, cb = o + coreB[Y]!;
+    if (cb > ca) {
+      if (p.solid) solidRun(t, ca, cb, color);
+      else {
+        p.row(t.x + ca - o, t.y + Y, cb - ca, line);
+        colorRun(t, ca, cb, line);
+      }
+    }
     if (mask !== null) for (let q = o + firsts[Y]!; q < e; q++) bits[q]! &= mask[q]!;
-    for (let q = o + firsts[Y]!; q < e; q++) {
-      if (bits[q] === 0) continue;
+    for (let q = o + firsts[Y]!; q < e;) {
+      // the marks on the left of the core, then those on its right
+      const left = cb > ca && q <= ca;
+      q = nextMark(bits, q, left ? ca : e);
+      if (left && q === ca) { q = cb; continue; }
+      if (q === e) break;
       // a stretch of px that the paint covers, in whole or in part
       const a = q++;
       while (q < e && bits[q] !== 0) q++;
@@ -290,6 +341,57 @@ export function cover(t: Samples, rects: Float32Array, tx: number, ty: number, l
       bits.fill(0, a, q);
     }
   }
+}
+
+/** The first index from `q` on, before `b`, whose number is not 0 (a px with a block); `b` when there is none. */
+function nextBlock(blocks: Int32Array, q: number, b: number): number {
+  for (; q + 3 < b; q += 4) if ((blocks[q]! | blocks[q + 1]! | blocks[q + 2]! | blocks[q + 3]!) !== 0) break;
+  while (q < b && blocks[q] === 0) q++;
+  return q;
+}
+
+/** `nextBlock` for the marks of a row (another function: each sees one type of array, so it stays fast). */
+function nextMark(bits: Uint16Array, q: number, b: number): number {
+  for (; q + 3 < b; q += 4) if ((bits[q]! | bits[q + 1]! | bits[q + 2]! | bits[q + 3]!) !== 0) break;
+  while (q < b && bits[q] === 0) q++;
+  return q;
+}
+
+/** Colour `color` over the whole px a to b - 1 of `t`. */
+function solidRun(t: Samples, a: number, b: number, color: number) {
+  const { px, blocks } = t, keep = 256 - (color >>> 24);
+  if (color === 0) return;
+  if (keep === 1) {
+    for (let q = nextBlock(blocks, a, b); q < b; q = nextBlock(blocks, q + 1, b)) t.flat(q, color);
+    px.fill(color, a, b);
+    return;
+  }
+  for (let q = a; ; q++) {
+    for (; q < b && blocks[q] === 0; q++) px[q] = over(color, px[q]!, keep);
+    if (q >= b) break;
+    overBlock(t, q, color, keep);
+  }
+}
+
+/** The colours `colors` (from index 0) over the whole px a to b - 1 of `t`. */
+function colorRun(t: Samples, a: number, b: number, colors: Int32Array) {
+  const { px, blocks } = t;
+  for (let q = a; ; q++) {
+    for (; q < b && blocks[q] === 0; q++) {
+      const color = colors[q - a]!;
+      px[q] = color >>> 24 === 255 ? color : over(color, px[q]!, 256 - (color >>> 24));
+    }
+    if (q >= b) break;
+    const color = colors[q - a]!;
+    if (color >>> 24 === 255) t.flat(q, color);
+    else if (color !== 0) overBlock(t, q, color, 256 - (color >>> 24));
+  }
+}
+
+/** Colour `color` over all samples of px `q`, which has a block. */
+function overBlock(t: Samples, q: number, color: number, keep: number) {
+  const pool = t.pool, s = t.blocks[q]! * N;
+  for (let k = s; k < s + N; k++) pool[k] = over(color, pool[k]!, keep);
 }
 
 /** Colour `color` over the marked samples of the px a to b - 1 of `t`. */
@@ -363,7 +465,7 @@ export function maskOpen(t: Samples, n: number) {
 
 /** Adds one of its fills to mask `n`: the fills of a mask add up as a union. */
 export function maskAdd(t: Samples, rects: Float32Array, tx: number, ty: number, n: number) {
-  mark(t, t.masks[n]!, rects, tx, ty);
+  mark(t, t.masks[n]!, rects, tx, ty, false);
 }
 
 /** Ends mask `n`: it covers only samples that the masks around it cover too. */
