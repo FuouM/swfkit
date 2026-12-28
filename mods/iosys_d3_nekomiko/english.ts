@@ -14,7 +14,7 @@ import { HEAVY } from '../fonts/heavy';
 import { MINCHO } from '../fonts/mincho';
 import { POP } from '../fonts/pop';
 import { joinShapes, lettering, letterShapes, type LetterStyle } from '../letter';
-import { glow, merge, metrics, textOf } from '../kit';
+import { circle, glow, merge, metrics, pathBox, shapeOf, textOf } from '../kit';
 
 /** `en` (lines split at `\n`) centred on `cx`, `cy` (px): em `size`, shrunk to `w` x `h` px. */
 function centred(en: string, font: Font, cx: number, cy: number, size: number, w: number, h: number, color: Rgba): StaticText {
@@ -164,9 +164,10 @@ const SLAYING = ['MON', 'STER', 'SLAY', 'ING'];
 const SLAYING_BOLD = 0.35;
 
 /** The title ねこ巫女れいむ at 36 s, on a grey moon: hand-drawn maroon letters with a white edge and a dark rim (shape
- *  252) over their dark shadow (shape 250). The English title takes the place of 252 and the shadow goes. The glyphs
- *  flash one by one in yellow, orange or blue (shapes 253..264, one glyph each): the English letters of that glyph
- *  flash in its place. Px, in the space of the shapes. */
+ *  252) over their dark shadow (shape 250). The English title takes the place of 252. The shadow also has the white ring
+ *  and the dark rim of the moon: `moonRim` takes its place. The glyphs flash one by one in yellow, orange or blue
+ *  (shapes 253..266, one glyph each): the English letters of that glyph flash in its place. Px, in the space of the
+ *  shapes. */
 const TITLE_ART = 252, TITLE_SHADOW = 250;
 const TITLE_WORDS = 'Neko\nMIKO\nReimu';
 const TITLE_DARK: Rgba = [54, 37, 43, 255], TITLE_MAROON: Rgba = [131, 46, 62, 255];
@@ -186,9 +187,21 @@ const TITLE_STYLE: LetterStyle = {
 };
 /** The letters (by index, not counting line breaks) of each glyph, by the shapes of its flash. */
 const TITLE_GLYPHS: [number[], number[]][] = [
-  [[253, 260], [0, 1]], [[254, 261], [2, 3]], [[255, 262], [4, 5]], [[256, 263], [6, 7]], [[257, 264], [8, 9]], [[258], [10]], [[259], [11, 12]],
+  [[253, 260], [0, 1]], [[254, 261], [2, 3]], [[255, 262], [4, 5]], [[256, 263], [6, 7]], [[257, 264], [8, 9]], [[258, 265], [10]], [[259, 266], [11, 12]],
 ];
 
+/** The shadow of the title (shape 250) without the glyphs: the white disc behind the moon (its last path) on a dark
+ *  disc. In the movie the arcs of the dark outline between the glyphs have the radius `R` (twips) about the centre of
+ *  the white disc; the lower copy is `DROP` lower and further right, with a line around it. */
+function moonRim(shadow: Shape): Shape {
+  const R = 2253, DROP = 40;
+  const [drop, line, dark, white] = shadow.paths;
+  if (shadow.paths.length !== 4 || line?.kind !== 'line' || white?.kind !== 'fill') throw new Error('nekomiko english: character 250 is not the shadow of the title');
+  const b = pathBox(white.path);
+  const cx = (b.xmin + b.xmax) / 2, cy = (b.ymin + b.ymax) / 2;
+  const low = circle(cx + DROP, cy + DROP, R);
+  return { ...shadow, paths: [{ ...drop!, path: low }, { ...line, path: low }, { ...dark!, path: circle(cx, cy, R) }, white] };
+}
 
 export default defineMod({
   id: 'english',
@@ -225,7 +238,8 @@ export default defineMod({
       }
     }
     const slaying = define(joinShapes(parts)).id;
-    // the title: the English lettering, no shadow, and the flashes of its letters
+    // the title: the English lettering, the rim of the moon without the shadow of the glyphs, the flashes of the letters
+    swaps.set(TITLE_SHADOW, define(moonRim(shapeOf(doc, TITLE_SHADOW, 'english'))).id);
     swaps.set(TITLE_ART, define(lettering(TITLE_WORDS, TITLE_STYLE)).id);
     for (const [flashes, letters] of TITLE_GLYPHS) {
       for (const id of flashes) {
@@ -244,7 +258,6 @@ export default defineMod({
     const credits = CREDITS.map((c) => credit(c, doc, font, define));
     return (_tick, f) => {
       f.swap(swaps);
-      f.remove({ under: [], char: TITLE_SHADOW });
       f.edit({ path: [11], char: 41 }, (o) => {
         o.char = credit41;
         o.filters = OUTLINE;
