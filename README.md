@@ -44,7 +44,7 @@ A mod changes a movie while it plays, for example English texts in place of Japa
 - `tools/fonts/font.ts`: converts a TrueType or OpenType font into a font of the document, so that the text of a mod draws as the text of the movie. `mods/fonts/round.ts` is Varela Round (SIL Open Font License 1.1, `mods/fonts/OFL.txt`) under the name "Swfkit Round". The display fonts of the lettering (`mods/letter.ts`) and their licenses are listed in `docs/MODS.md`.
 - `mods/kit.ts`: helpers that the mods share: English texts that fit the box of a Japanese text, lines that show glyph by glyph, outlines, and new shapes from parts of the shapes of a movie.
 - `site/sheet.html?m=<movie>&mods=<ids>&ticks=0..3797/60`: a contact sheet of the movie with mods, to check a mod on every shot.
-- Six movies have mods. Each has `english` (its Japanese texts in English). All but usatei have `wide` (16:9). chirumiru, iosys_toho9_sansuukyoushitsu and lroom_marisa_stole also have `clean` (no lyric line).
+- Nine movies have mods. Each has `english` (its Japanese texts in English). All but usatei have `wide` (16:9). chirumiru, iosys_d3_necromancer, iosys_d4_hinacle, iosys_toho9_sansuukyoushitsu, iosys_toho11_kyuukyokuyakinikurestaurant and lroom_marisa_stole also have `clean` (no lyric line).
 
 See [docs/MODS.md](docs/MODS.md).
 

@@ -134,6 +134,9 @@ An English text looks like a part of the movie when its letters have the charact
 | lroom_marisa_stole | white, pink edge, slate rim; yellow accent |
 | lroom_overdrive | white round letters, pink edge, dark rim; yellow accent |
 | iosys_toho9_sansuukyoushitsu | blue, white edge, thin blue rim (`LYRIC_LOOK` in `english.ts`) |
+| iosys_d4_hinacle | white pen letters, thin dark rim, on the dark bar of the movie |
+| iosys_d3_necromancer | white handwriting, deep red edge, ink rim; moon yellow accent; a mincho in the slow verse |
+| iosys_toho11_kyuukyokuyakinikurestaurant | thin red hand letters, thick white edge, thin dark rim |
 
 Look at the English text and the Japanese text side by side at the size of the player. An edge does not shrink with the letters: make a long line two lines before the letters become small.
 
@@ -183,3 +186,35 @@ Look at the English text and the Japanese text side by side at the size of the p
 ## The mods of lroom_marisa_stole
 
 - `clean`: no lyric lines. The line under the picture and the captions over the shot of the straw doll go. Words that are part of the picture stay (the count, the speech bubbles, the big words). It applies before `english`, because it finds the captions by the characters of the movie. With `wide`, the big words at 84 s keep their size, as there is no line to make room for.
+
+## The mods of iosys_d4_hinacle
+
+- `english`: English shapes in place of the shapes of the lyric line, the credits, the small line of the logo and the signs. The credits have two drawings of each text, as in the movie, so their letters shake a little. The pen font has no "∞": the mod takes the one that the movie draws.
+- `clean`: no lyric line. The clip with the line and its bar goes. The credits and the signs stay.
+- `wide`: 16:9. The movie shows a 4:3 picture in a grey frame line on white margins. The mod removes the frame line and the mask, and shows the height of the picture (683 x 384 px): the whole picture and 85 px more on each side. In the shots with the wreath of daisies (157..182 s), which lies on the margins, it shows the whole stage height (853 x 480 px). The box changes only where the movie cuts.
+  - `ART` in `wide.ts` says how each background goes on, with the tools of `land.ts`: a ground gets longer (`spread`), hills and woods go on as in a mirror (`mirror`), a pattern repeats (`repeat`), a cut line goes on in its own direction (`onward`).
+  - The wreath has 20 daisies on a wider oval, at the distance of the 16 of the movie. The zodiac has one more ring, the diamonds have one more column on each side, and the opening of the pink frames is wider. The nights with the moon have more stars at the sides (`NIGHTS`): copies of a star of the movie, which twinkle and move with it.
+  - `STRIDES` lists what leaves or enters through the side of the picture. It goes a longer way, to the side of the box.
+  - The lyric line stays on its bar. The bar is as much wider as the picture.
+
+## The mods of iosys_d3_necromancer
+
+- `clean`: no lyric line. It applies before `english`, because it finds the lines by the characters of the movie. The "Replay" button is at the same depth and stays.
+- `english`: all texts of the movie are shapes. The credits use a thin mincho (`thin.ts`: Shippori Mincho Regular, SIL OFL 1.1, `mods/fonts/OFL-ShipporiMincho.txt`). The title keeps its pun: "Nekoromancer" has the cat ("neko"), as ネコロマンサー does. The movie cuts the characters of its notes and of the logo out of their paper, so the mod fills the holes first. The words that are Latin letters in the movie (STEP, COKKING, Flash, Replay) stay.
+- `wide`: 16:9. The mod removes the bars and shows the whole height of the stage (683 x 384 px) in all shots. The box never moves.
+  - Plain grounds go on in their own colours (`GROUNDS`). Art with a straight cut goes on past the cut (`CUTS`). Rows of grass, earth and flames get a copy at each side (`ROWS`).
+  - The tables name the shapes by their character id. Two shapes that change places on each tick need the same rule.
+  - The cooking signs slide one picture width, not one stage width.
+  - `parts.ts` has the parts that no general rule gives: the next window of the room of Satori, the seats of the cinema, the bush, the hair and the dress of the sunset, the stocking.
+  - The movie draws the room of Satori half clear. There, parts must not overlap.
+  - The lyric line keeps its place, which is now in the bottom of the picture.
+
+## The mods of iosys_toho11_kyuukyokuyakinikurestaurant
+
+- `english`: the movie draws all texts as shapes. The mod puts an English shape in place of each of them with `replace`, so the objects keep their id, place and motion. `labels.ts` has the tools: `erase` takes the glyphs and their holes out of a label, `seal` sets the seal of the restaurant (aprons, curtain, framed sign), `bottles` finds the three columns of a bottle label and their turn. The album cover on the end card is a bitmap and stays as it is.
+- `clean`: no lyric line, and the switch at the top right says "Lyric off". The button "Re" of the end card has the depth of the line and stays.
+- `wide`: 16:9. The mod removes the two bars and shows the whole picture (y 23..336 px) and 38 px more on each side.
+  - Backgrounds that end near the edge of the stage are longer (`sides.ts`). The art inside does not change: only the points at the ends move out, along the lines that they end (`goOn`). Tiles repeat at their period. The cloth with the waves stretches.
+  - Objects that the movie drops at the edge of its stage go on to the edge of the 16:9 box (`TRAVELS`): the doors at the start, the arm of Orin, a piece of meat, Keine, Ran.
+  - The straight ends of the fists of Suwako and Kanako were outside the stage. The mod makes them round.
+  - The lyric line moves up into the bottom of the picture, and the credits at the start make room for it. In the shot with the order of the court (ticks 2958..3004), the paper fills the picture. There the box is a little larger, down to y 362 px, and the line stays under the paper.
