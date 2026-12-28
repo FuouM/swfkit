@@ -13,8 +13,9 @@ export function rampKey(stops: readonly { ratio: number; color: Rgba }[], linear
   return `${linearRgb ? 'l' : 's'}${cx ? [cx.rm, cx.gm, cx.bm, cx.am, cx.ra, cx.ga, cx.ba, cx.aa].join(',') : ''}|${stops.map((s) => `${s.ratio},${s.color.join(',')}`).join(';')}`;
 }
 
-/** The straight RGBA bytes of a decoded image (`w` x `h`). */
-export function imageBytes(img: CanvasImageSource, w: number, h: number): Uint8ClampedArray {
+/** The straight RGBA bytes of a decoded image (`w` x `h`). An ImageData has them already. */
+export function imageBytes(img: CanvasImageSource | ImageData, w: number, h: number): Uint8ClampedArray {
+  if ('data' in img) return img.data;
   const cv = new OffscreenCanvas(Math.max(1, w), Math.max(1, h)), ctx = cv.getContext('2d', { willReadFrequently: true })!;
   ctx.drawImage(img, 0, 0, w, h);
   return ctx.getImageData(0, 0, Math.max(1, w), Math.max(1, h)).data;

@@ -128,7 +128,7 @@ export function eachMaskFill(
 
 /** Writes the lines of edit text `t` into `ctx` (twips, under the transform and in the fill style of `ctx`), in the
  *  system font of the name of its font. HTML text loses its tags; `<br>` breaks a line. */
-export function editLines(ctx: CanvasRenderingContext2D, t: EditText, player: SwfPlayer) {
+export function editLines(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, t: EditText, player: SwfPlayer) {
   const font = t.font !== undefined ? player.font(t.font) : undefined;
   const h = t.height ?? 240;
   ctx.font = `${h}px ${font ? `"${font.name}", ` : ''}sans-serif`;

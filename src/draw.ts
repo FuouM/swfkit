@@ -48,6 +48,8 @@ type Picture = { type: 'texture'; data: Uint8ClampedArray; w: number; h: number;
 type Paint = FillStyle | Picture;
 type BitmapFill = Extract<Paint, { type: 'bitmap' | 'texture' }>;
 type GradientFill = Exclude<Paint, { type: 'solid' | 'bitmap' | 'texture' }>;
+/** The context of a canvas of the page or of a worker. */
+export type Context2d = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
 export class SwfRenderer {
   private stroker: Stroker;
@@ -97,7 +99,7 @@ export class SwfRenderer {
   private groupCx = new CxBytes();
   /** The px of the frame for `putImageData`. */
   private out: ImageData | null = null;
-  private outCanvas = document.createElement('canvas');
+  private outCanvas = new OffscreenCanvas(1, 1);
 
   /** `media`: the decoded bitmaps and video streams of the movie. */
   constructor(readonly player: SwfPlayer, readonly media: SwfMedia) {
@@ -113,7 +115,7 @@ export class SwfRenderer {
    * Draws the movie at `tick` into `ctx` (an unscaled context). `view` maps twips to canvas px; `px` is canvas px per
    * stage px (filter sizes). The stage gets the movie's background and clips its content, as an embedded player does.
    */
-  draw(ctx: CanvasRenderingContext2D, tick: number, view: Matrix, px: number) {
+  draw(ctx: Context2d, tick: number, view: Matrix, px: number) {
     const doc = this.player.doc, st = doc.stage;
     const r = box(view, { xmin: st.x, xmax: st.x + st.width, ymin: st.y, ymax: st.y + st.height });
     // the clip of the stage in whole px, as the GPU renderer has it
@@ -133,7 +135,7 @@ export class SwfRenderer {
    * Draws the children of `inst` (any display list, such as one that a scene builds from library symbols) with the
    * same rules as the movie: depth order, masks, filters, blend modes. No stage, no background.
    */
-  drawList(ctx: CanvasRenderingContext2D, inst: Instance, view: Matrix, px: number) {
+  drawList(ctx: Context2d, inst: Instance, view: Matrix, px: number) {
     if (!ctx.canvas.width || !ctx.canvas.height) return;
     this.begin(ctx, 0, 0, ctx.canvas.width, ctx.canvas.height);
     this.list(inst, view, px);
@@ -154,7 +156,7 @@ export class SwfRenderer {
   }
 
   /** Starts a frame in box x, y, w, h (device px) of `ctx`: its px go into the frame buffer. */
-  private begin(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) {
+  private begin(ctx: Context2d, x: number, y: number, w: number, h: number) {
     if (this.scans.size > 20000) this.scans.clear();
     if (this.saffrons.size > 256) this.dropSaffrons(() => true);
     this.cw = ctx.canvas.width;
@@ -167,7 +169,7 @@ export class SwfRenderer {
   }
 
   /** Ends the frame: the px of the frame buffer replace the px of its box in `ctx` (inside the clip of `ctx`). */
-  private end(ctx: CanvasRenderingContext2D) {
+  private end(ctx: Context2d) {
     const f = this.frame;
     if (!this.out || this.out.width !== f.w || this.out.height !== f.h) this.out = new ImageData(f.w, f.h);
     f.straight(this.out.data);
@@ -300,10 +302,7 @@ export class SwfRenderer {
     const key = `${w}x${h}|${k}|${JSON.stringify(cx ?? null)}`;
     let e = this.edits.get(t.id);
     if (e?.key !== key) {
-      const cv = document.createElement('canvas');
-      cv.width = w;
-      cv.height = h;
-      const c = cv.getContext('2d', { willReadFrequently: true })!;
+      const c = new OffscreenCanvas(w, h).getContext('2d', { willReadFrequently: true })!;
       const [r, g, bl, a] = cxColor(t.color ?? [0, 0, 0, 255], cx);
       c.setTransform(k, 0, 0, k, -b.xmin * k, -b.ymin * k);
       c.fillStyle = `rgba(${r},${g},${bl},${a / 255})`;
