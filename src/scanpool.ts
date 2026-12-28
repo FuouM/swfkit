@@ -6,8 +6,9 @@
 import type { Matrix, PathData } from './format/doc';
 import type { SwfGpuRenderer } from './gpu';
 import type { SwfPlayer } from './play';
+import { SamePicture } from './same';
 import type { ScanFill } from './scan';
-import type { SpanPack } from './spans';
+import { sentRects, type SentRects, type SpanPack, type SpanRuns } from './spans';
 import type { Pen, StrokeShape } from './stroker';
 
 /** One scan: `key` names the result, `path` the path (with the document). A fill has the arguments of `scanFill`, a
@@ -34,6 +35,8 @@ interface Slot {
   worker: Worker;
   /** The path names this worker has. */
   has: Set<string>;
+  /** The rectangles of layers this worker has (span run jobs). */
+  sentRects: SentRects;
   /** The work of each message sent and not back yet, in order, and its sum (`workOf`; a span run job: 1). */
   sent: number[];
   busy: number;
@@ -58,7 +61,7 @@ export class ScanPool {
   private slots: Slot[] = [];
   private spanSlots: Slot[] = [];
   private scanQueue: Waiting[] = [];
-  private spanQueue: ToWorker[] = [];
+  private spanQueue: { key: string; runs: SpanRuns }[] = [];
   private docs = new WeakMap<object, number>();
   private nextDoc = 0;
   /** The scans that wait or are out, and the span runs that are out, by key. */
@@ -76,7 +79,7 @@ export class ScanPool {
 
   private slot(pump: () => void): Slot {
     const worker = new Worker(new URL('./scanworker.ts', import.meta.url), { type: 'module' });
-    const slot: Slot = { worker, has: new Set(), sent: [], busy: 0 };
+    const slot: Slot = { worker, has: new Set(), sentRects: sentRects(), sent: [], busy: 0 };
     worker.addEventListener('message', (e: MessageEvent<FromWorker>) => {
       slot.busy -= slot.sent.shift() ?? 0;
       const r = e.data;
@@ -130,10 +133,10 @@ export class ScanPool {
   /** Sends waiting span runs to the free span run workers, two jobs each at most. */
   private pumpSpans() {
     for (let slot = this.free(this.spanSlots, 2); slot && this.spanQueue.length; slot = this.free(this.spanSlots, 2)) {
-      const msg = this.spanQueue.shift()!;
+      const { key, runs } = this.spanQueue.shift()!, pack = runs.pack(slot.sentRects);
       slot.sent.push(1);
       slot.busy++;
-      slot.worker.postMessage(msg, msg.runs ? [msg.runs.pack.rects.buffer] : []);
+      slot.worker.postMessage({ paths: [], jobs: [], runs: { key, pack } } satisfies ToWorker, [pack.rects.buffer]);
     }
   }
 
@@ -169,12 +172,12 @@ export class ScanPool {
   }
 
   /** Queues the span runs of a frame of document `doc` (`key` names it). `done` gets the result of
-   *  `SpanRuns.float`. The rectangles of `pack` move to the worker. */
-  spans(doc: object, key: string, pack: SpanPack, done: (float: Uint8Array) => void) {
+   *  `SpanRuns.float`. */
+  spans(doc: object, key: string, runs: SpanRuns, done: (float: Uint8Array) => void) {
     const pre = this.prefix(doc);
     while (this.spanSlots.length < this.spanSize) this.spanSlots.push(this.slot(() => this.pumpSpans()));
     this.runs.set(pre + key, done);
-    this.spanQueue.push({ paths: [], jobs: [], runs: { key: pre + key, pack } });
+    this.spanQueue.push({ key: pre + key, runs });
     this.pumpSpans();
   }
 
@@ -207,6 +210,9 @@ export class ScanAhead {
   /** The next tick to plan, and the next tick to find the span runs of. */
   private next = -1;
   private nextRuns = -1;
+  /** A tick with the picture of the tick before it is planned already. */
+  private same = new SamePicture();
+  private sameRuns = new SamePicture();
 
   constructor(make: () => SwfPlayer, private readonly pool: ScanPool, private readonly lead: number) {
     this.player = make();
@@ -218,10 +224,10 @@ export class ScanAhead {
    *  the view and the px of a tick (as for `draw`). After a seek it starts again after `tick`. */
   run(gpu: SwfGpuRenderer, tick: number, last: number, view: (tick: number) => { view: Matrix; px: number }) {
     const to = Math.min(last, tick + this.lead);
-    if (this.next <= tick || this.next > to + 1) this.next = tick + 1;
+    if (this.next <= tick || this.next > to + 1) { this.next = tick + 1; this.same.reset(); }
     for (; this.next <= to; this.next++) {
-      const v = view(this.next);
-      gpu.prefetch(this.player.at(this.next), v.view, v.px, this.pool, this.next - tick);
+      const v = view(this.next), root = this.player.at(this.next);
+      if (!this.same.next(root, v.view, v.px)) gpu.prefetch(root, v.view, v.px, this.pool, this.next - tick);
     }
     // at two thirds of the lead (a nearer tick could not be found in time): one walk a frame, two while it is behind.
     // A tick whose samples are not all in yet is tried again on the next frame, until it is nearer than a third of
@@ -229,17 +235,18 @@ export class ScanAhead {
     // same tick stays (paused) there is time for the nearest ticks too, so playback starts with them found.
     const still = tick === this.shown;
     // just paused: back to the nearest tick (the ticks found already cost no walk)
-    if (still && !this.paused) this.nextRuns = tick + 1;
+    if (still && !this.paused) this.runsFrom(tick + 1);
     this.paused = still;
     this.shown = tick;
     const runsTo = Math.min(last, tick + Math.ceil((this.lead * 2) / 3));
     const near = still ? tick : tick + Math.floor(this.lead / 3);
-    if (this.nextRuns <= near || this.nextRuns > runsTo + 1) this.nextRuns = still ? tick + 1 : runsTo;
+    if (this.nextRuns <= near || this.nextRuns > runsTo + 1) this.runsFrom(still ? tick + 1 : runsTo);
     let walks = this.nextRuns < runsTo ? 2 : 1;
     for (; walks > 0 && this.nextRuns <= runsTo; this.nextRuns++) {
-      const v = view(this.nextRuns);
-      const r = gpu.prepareRuns(this.nextRuns, this.runsPlayer.at(this.nextRuns), v.view, v.px, this.pool);
-      if (r === 'missing') break;
+      const v = view(this.nextRuns), root = this.runsPlayer.at(this.nextRuns);
+      if (this.sameRuns.next(root, v.view, v.px) && gpu.repeatRuns(this.nextRuns - 1, this.nextRuns, v.view, v.px)) continue;
+      const r = gpu.prepareRuns(this.nextRuns, root, v.view, v.px, this.pool);
+      if (r === 'missing') { this.sameRuns.reset(); break; }
       if (r === 'sent') walks--;
     }
   }
@@ -247,9 +254,16 @@ export class ScanAhead {
   private shown = -1;
   private paused = false;
 
+  /** The next tick to find the span runs of is `tick`, which need not follow the last one. */
+  private runsFrom(tick: number) {
+    this.nextRuns = tick;
+    this.sameRuns.reset();
+  }
+
   /** Plans again from the next frame (a new renderer has an empty cache). */
   reset() {
     this.next = -1;
-    this.nextRuns = -1;
+    this.same.reset();
+    this.runsFrom(-1);
   }
 }

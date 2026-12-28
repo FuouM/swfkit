@@ -4,7 +4,7 @@
 import { expect, test } from 'bun:test';
 import type { PathData } from '../src/format/doc';
 import { scanFill } from '../src/scan';
-import { SpanRuns } from '../src/spans';
+import { sentRects, SpanRuns, type KeptRects } from '../src/spans';
 
 /** The rule px by px, as the samples of each px count. */
 function reference(w: number, h: number, ss: number, layers: [Float32Array, number, number, boolean][]): Uint8Array {
@@ -47,6 +47,7 @@ function rng(seed: number) {
 
 test('the runs of random layers match the rule px by px', () => {
   const w = 97, h = 41, ss = 4, r = rng(7);
+  const sent = sentRects(), kept: KeptRects = new Map();
   for (let round = 0; round < 40; round++) {
     const layers: [Float32Array, number, number, boolean][] = [];
     for (let l = 0; l < 30; l++) {
@@ -72,7 +73,11 @@ test('the runs of random layers match the rule px by px', () => {
     for (const [rects, tx, ty, opaque] of layers) { all.layer(rects, tx, ty, opaque); band.layer(rects, tx, ty, opaque); }
     const ref = reference(w, h, ss, layers);
     // as a worker finds them: the layers and rows packed, then unpacked
-    expect(SpanRuns.unpack(all.pack()!).float()).toEqual(ref);
+    expect(SpanRuns.unpack(all.pack(sent), kept).float()).toEqual(ref);
+    // the worker has the rectangles now: they do not go again
+    const again = all.pack(sent);
+    expect(again.rects.length).toBe(0);
+    expect(SpanRuns.unpack(again, kept).float()).toEqual(ref);
     expect(all.float()).toEqual(ref);
     const y0 = Math.floor(b0 / ss), y1 = Math.min(h, Math.ceil(b1 / ss));
     expect(band.float().subarray(y0 * w, y1 * w)).toEqual(ref.subarray(y0 * w, y1 * w));

@@ -5,6 +5,8 @@
 // perf.html?m=<movie>&mods=<id,id>&h=<px height>&ticks=<from..to>&workers=<0|1>&pace=<0|1>
 // `wasm=0`: the scans of the page run in TypeScript, not in WebAssembly (those of the workers do not change).
 // `raster=0`: the GPU drops every draw before its px, so the CPU times are those of a fast GPU (no picture, no hash).
+// `repeats=0`: draws the ticks too that show the picture of the tick before (the player leaves them out; with `hash=1`
+// every tick draws, and the result has the ticks that the player would leave out).
 // Per tick: cpu = the time of the draw calls and the prefetch on the CPU (display list, scan, uploads), gpu = the GPU
 // time of the frame (timer query, when the browser has one), sync = the time until the frame is on the screen (a 1 px
 // read). The page puts the result as JSON in `document.body.dataset.result`.
@@ -17,6 +19,7 @@ import { loadSwfMovie } from '../../src/library';
 import { modPlayback } from '../../src/mod';
 import { clipPlayback } from '../../src/play';
 import { useScanKernel } from '../../src/scankernel';
+import { SamePicture } from '../../src/same';
 import { ScanAhead, ScanPool } from '../../src/scanpool';
 import { MODS } from '../../mods/index';
 
@@ -71,6 +74,7 @@ const pending: [number, WebGLQuery][] = [];
 const px = new Uint8Array(4);
 // `hash=1`: a hash of each frame (all px read back; slow), to compare runs with and without workers
 const hashes = q.get('hash') === '1' ? new Uint32Array(n) : null;
+const same = new SamePicture(), left: number[] = [];
 const all = hashes ? new Uint8Array(w * h * 4) : null;
 
 /** Reads the timer queries whose result is in. */
@@ -106,10 +110,14 @@ for (let i = 0; i < n; i++) {
   const qy = timer ? glc.createQuery() : null;
   if (qy) glc.beginQuery(timer!.TIME_ELAPSED_EXT, qy);
   const t0 = performance.now();
-  gpu.begin([0, 0, 0, 255]);
-  gpu.draw(tick, view, view.a * 20);
-  gpu.end(out);
-  screen.render(gl, null);
+  const repeat = !media.videos.size && same.next(pb.player.at(tick), view, view.a * 20);
+  if (repeat) left.push(from + i);
+  if (!repeat || hashes || q.get('repeats') === '0') {
+    gpu.begin([0, 0, 0, 255]);
+    gpu.draw(tick, view, view.a * 20);
+    gpu.end(out);
+    screen.render(gl, null);
+  }
   ahead1(tick);
   const t1 = performance.now();
   if (qy) { glc.endQuery(timer!.TIME_ELAPSED_EXT); pending.push([i, qy]); }
@@ -152,7 +160,7 @@ const result = {
   gpuName: info ? glc.getParameter(info.UNMASKED_RENDERER_WEBGL) : '?',
   cpu: stats(cpu), gpu: timer ? stats(gpuMs) : null, sync: stats(sync),
   worstCpu: worst(cpu, 12), worstGpu: timer ? worst(gpuMs, 12) : [], worstSync: worst(sync, 12),
-  cpuAll: [...cpu].map(ms), gpuAll: [...gpuMs].map(ms), hashes: hashes ? [...hashes] : null,
+  cpuAll: [...cpu].map(ms), gpuAll: [...gpuMs].map(ms), hashes: hashes ? [...hashes] : null, repeats: left,
 };
 state.textContent = JSON.stringify(result, null, 1);
 document.body.dataset.result = JSON.stringify(result);
