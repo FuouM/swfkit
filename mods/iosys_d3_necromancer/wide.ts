@@ -12,7 +12,7 @@ import { defineMod, object, type Box, type ModFrame } from '../../src/mod';
 import type { Instance } from '../../src/play';
 import { rect, shapeOf, solid } from '../kit';
 import { goOn, noGuides, open, pushOut, roundTop, rowOn, spread, type Side } from './art';
-import { bench, dots, dress, field, hills, room, seats, slope, stocking, sunset, wall, type Field } from './parts';
+import { bench, corridor, dots, dress, field, hills, room, seats, slope, stocking, sunset, wall, type Field } from './parts';
 import { LYRICS, relookShape } from './sub';
 
 const WHO = 'necromancer wide';
@@ -119,9 +119,30 @@ const COOKING = { from: 754, to: 868, word: 104, step: 126.9 };
 const LOWERED: readonly { from: number; to: number; depths: readonly number[]; dy: number }[] = [
   { from: 754, to: 786, depths: [57], dy: 42 },
   { from: 1316, to: 1333, depths: [30, 32], dy: 14 },
-  { from: 1474, to: 1579, depths: [25, 27, 29, 30, 31, 32, 33, 35], dy: 16 },
+  { from: 1474, to: 1579, depths: [25, 27, 29, 30, 31, 32, 33, 35], dy: 32 },
   { from: 2826, to: 2907, depths: [2, 3, 5, 7], dy: 30 },
 ];
+
+/** Objects that come in from a side and stop. The movie starts them just outside its stage, which is inside the wide
+ *  picture. Their way is `SIDE` px longer: they start at the side of the picture and stop at the same tick and place.
+ *  `x0`, `x1`: the first and the last place of the object (px). */
+const ENTRIES: readonly { from: number; to: number; depths: readonly number[]; x0: number; x1: number }[] = [
+  { from: 2555, to: 2561, depths: [23], x0: -275, x1: -28 }, // Orin and Utsuho at the fire
+  { from: 2555, to: 2561, depths: [20, 25], x0: 495.2, x1: 231.2 },
+  { from: 2576, to: 2583, depths: [30], x0: -360.9, x1: -70.7 }, // the same, closer
+  { from: 2576, to: 2583, depths: [34], x0: -119, x1: 180 },
+  { from: 2576, to: 2583, depths: [26, 33], x0: 483.1, x1: 198.1 },
+];
+
+/** The camera moves back into the room of Satori. At the first tick the window and Satori are just outside the stage, so
+ *  the wide picture would show them at once. Here the camera starts closer by the width of the picture, and it stops at the
+ *  same tick and place. `lead`: the object with the scale of the camera, `scale`: its first scale. The two shades between
+ *  `depths` stay. */
+const ZOOM = { from: 443, to: 455, depths: [43, 61] as const, shade: 50, lead: 43, scale: 3.626 };
+
+/** The corridor (character 476, in a sprite at root depth 6) rushes by from tick `from` in a loop that starts and ends
+ *  inside the wide picture. */
+const CORRIDOR = { from: 2957, to: 3060, path: [6, 2] as const, char: 476 };
 
 /** The white haze round the picture (character 132) covers the band only: it grows about the middle of the stage. */
 const HAZE = { char: 132, k: 1.36 };
@@ -161,6 +182,7 @@ export default defineMod({
     redraw([55, 60, 62, 64], (s) => roundTop(s, -15, [327, -40]));
     redraw(LYRICS, (s) => relookShape(s));
     const swaps = new Map([...drawn].map(([id, s]) => [id, define(s).id]));
+    const strip = drawn.get(CORRIDOR.char), longer = strip && define(corridor(strip)).id;
     // nothing of the page shows behind the movie
     const black = object({ char: define(solid([rect({ xmin: -40000, xmax: 40000, ymin: -40000, ymax: 40000 })], [0, 0, 0, 255])).id, depth: 0.5 });
 
@@ -181,6 +203,19 @@ export default defineMod({
         copy(f, c, RAIN_W * c.matrix.a, 'r', 0.1);
       }
       for (const l of LOWERED) if (tick >= l.from && tick <= l.to) for (const d of l.depths) shift(f, d, 0, l.dy);
+      for (const e of ENTRIES) {
+        if (tick < e.from || tick > e.to) continue;
+        for (const d of e.depths) {
+          const c = f.at([d]);
+          if (c) shift(f, d, (SIDE * (c.matrix.tx / 20 - e.x1)) / Math.abs(e.x0 - e.x1), 0);
+        }
+      }
+      if (tick >= ZOOM.from && tick <= ZOOM.to) {
+        const k = 1 + ((WIDTH / STAGE_W - 1) * (f.at([ZOOM.lead])!.matrix.a - 1)) / (ZOOM.scale - 1);
+        const about: Matrix = { a: k, b: 0, c: 0, d: k, tx: 5120 * (1 - k), ty: 3840 * (1 - k) };
+        for (const c of all) if (c.depth >= ZOOM.depths[0] && c.depth <= ZOOM.depths[1] && c.depth !== ZOOM.shade) f.edit({ path: [c.depth] }, (o) => { o.matrix = mul(about, o.matrix); });
+      }
+      if (longer !== undefined && tick >= CORRIDOR.from && tick <= CORRIDOR.to) f.edit({ path: CORRIDOR.path }, (c) => { c.char = longer; });
       if (tick >= COOKING.from && tick <= COOKING.to) {
         for (const s of SIGNS) {
           const ground = f.at([s.at]);

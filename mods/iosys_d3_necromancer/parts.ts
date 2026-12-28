@@ -158,3 +158,13 @@ export function hills(s: Shape): Shape {
   const dark = (x0: number, x1: number) => rect({ xmin: x0 * 20, xmax: x1 * 20, ymin: 200 * 20, ymax: 515 * 20 });
   return withBounds(s, [{ ...s.paths[2]!, path: [...dark(-160, 30), ...dark(530, 720)] }, ...s.paths]);
 }
+
+/** The corridor that rushes by: its two ends come into the wide picture when its loop starts again. The part between two
+ *  pillars at the other end of the corridor goes on there. All numbers are px, `stub` is the path of a bright bit of wall
+ *  at the left end, which goes. */
+const CORRIDOR = { left: [-2325.1, -1357.1], right: [-458.5, 508.5], ends: [-2325.05, 508.45], stub: 0 } as const;
+export function corridor(s: Shape): Shape {
+  const piece = ([x0, x1]: readonly [number, number], to: number) => part(s, (b) => b.xmin >= x0 * 20 && b.xmax <= x1 * 20, (x, y) => [x + (to - x0) * 20, y]);
+  const [l0, l1] = CORRIDOR.left;
+  return withBounds(s, [...piece(CORRIDOR.left, CORRIDOR.ends[0] - (l1 - l0)), ...piece(CORRIDOR.right, CORRIDOR.ends[1]), ...s.paths.filter((_p, k) => k !== CORRIDOR.stub)]);
+}

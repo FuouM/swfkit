@@ -65,6 +65,33 @@ test('the guest at the table never leaves the left edge of the picture', () => {
   }
 });
 
+test('Orin and Utsuho come in from the sides of the wide picture and stop where they stop in the movie', () => {
+  const orin = plate(449, 0, 0, 293, 340), utsuho = plate(448, 0, 0, 330, 390);
+  const at = (tick: number, x: number, y: number) => boxIn(movie([{ shape: orin, depth: 23, x }, { shape: utsuho, depth: 20, x: y }], tick + 1), tick);
+  const first = at(2555, -275, 495.2);
+  // as little of them as the movie shows at its own edges
+  expect(first(23).xmax).toBeCloseTo(PICTURE.x + 18 * 20, -1);
+  expect(first(20).xmin).toBeCloseTo(PICTURE.x + PICTURE.width - 16.8 * 20, -1);
+  const last = at(2561, -28, 231.2);
+  expect(last(23).xmin).toBe(-28 * 20);
+  expect(last(20).xmin).toBe(231.2 * 20);
+});
+
+test('the corridor fills the wide picture at both ends of its loop', () => {
+  const parts = [[-2361.6, -2325.05], [-2324, -1358], [-1357, -459], [-458, 508.45]].map(([x0, x1]) => plate(476, x0!, -450, x1!, 569));
+  const strip: Shape = { ...plate(476, -2361.6, -450, 508.45, 569), paths: parts.flatMap((p) => p.paths) };
+  const doc = movie([], 2967);
+  doc.characters[476] = strip;
+  doc.characters[477] = { kind: 'sprite', id: 477, timeline: { frames: [{ ops: [{ op: 'place', depth: 2, move: false, char: 476, matrix: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 } }] }] } };
+  for (const [tick, tx] of [[2965, 2024.9], [2966, 74.7]] as const) {
+    doc.root.frames[0]!.ops = [{ op: 'place', depth: 6, move: false, char: 477, matrix: { a: 0.876, b: 0, c: 0, d: 1.159, tx: Math.round(tx * 20), ty: 4200 } }];
+    const { player } = modPlayback(doc, [wide]);
+    const c = player.at(tick).children.get(6)!, b = box(c.matrix, (player.doc.characters[c.children.get(2)!.char] as Shape).bounds);
+    expect(b.xmin).toBeLessThan(PICTURE.x);
+    expect(b.xmax).toBeGreaterThan(PICTURE.x + PICTURE.width);
+  }
+});
+
 test('a sky that ends at the band fills the picture, with its gradient where it was', () => {
   const sky: FillStyle = { type: 'linear', matrix: { a: 0, b: 0.2, c: -0.3, d: 0, tx: 5120, ty: 3800 }, spread: 'pad', linearRgb: false, stops: [{ ratio: 45, color: [0, 0, 0, 255] }, { ratio: 209, color: [9, 9, 9, 255] }] };
   const { player } = modPlayback(movie([{ shape: plate(175, 0, 42, 512, 343, sky), depth: 2 }]), [wide]);
