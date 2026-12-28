@@ -2,7 +2,7 @@
 // renderer, one for each job, in order.
 import { SwfRenderer } from '../../src/draw';
 import type { SwfMedia } from '../../src/library';
-import { SURPRISES } from '../../mods/index';
+import { loadMods } from '../../mods/load';
 import { playbackOf, type Playback } from './playback';
 import type { FromSoft, SoftJob, SoftMovie, SoftPicture, ToSoft } from './softdraw';
 
@@ -14,8 +14,8 @@ const frames = new Map<string, VideoFrame>();
 let playback: Playback | null = null, media: SwfMedia | null = null, renderer: SwfRenderer | null = null;
 let ctx: OffscreenCanvasRenderingContext2D | null = null;
 
-function open(m: SoftMovie) {
-  const def = SURPRISES[m.name];
+async function open(m: SoftMovie) {
+  const { surprises: def } = await loadMods(m.name);
   playback = playbackOf(m.name, m.doc, m.mods, def ? { def, clicks } : null, m.steady);
   // Texels takes the bytes of an ImageData as they are, and the renderer only asks a video stream for its frames
   const videos = new Map(Object.values(m.doc.characters).filter((c) => c.kind === 'video').map((c) => [c.id, { at: (n: number) => frames.get(`${c.id}:${n}`) ?? null }]));
@@ -42,11 +42,18 @@ function draw(job: SoftJob): SoftPicture {
   return { data, w, h, ms: performance.now() - t0, unsupported: renderer.unsupported };
 }
 
+/** The movie is open: the frames wait for it. */
+let opened: Promise<void> = Promise.resolve();
+
 addEventListener('message', (e: MessageEvent<ToSoft>) => {
-  if ('movie' in e.data) { open(e.data.movie); return; }
-  const { job } = e.data;
+  if ('movie' in e.data) opened = open(e.data.movie);
+  else void answer(e.data.job);
+});
+
+async function answer(job: SoftJob) {
   for (const [id, n, f] of job.videos) frames.set(`${id}:${n}`, f);
   try {
+    await opened;
     const picture = draw(job);
     postMessage({ picture } satisfies FromSoft, { transfer: [picture.data.buffer] });
   } catch (err) {
@@ -58,4 +65,4 @@ addEventListener('message', (e: MessageEvent<ToSoft>) => {
     for (const f of frames.values()) f.close();
     frames.clear();
   }
-});
+}

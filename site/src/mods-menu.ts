@@ -1,4 +1,4 @@
-// "Mods" drop-down of the menu bar: Original (no mod) and a check box for each mod of the open movie (mods/index.ts).
+// "Mods" drop-down of the menu bar: Original (no mod) and a check box for each mod of the open movie (mods/load.ts).
 // The checked mods apply in the order of the list.
 import { barMenu } from 'soulwindow/vanilla';
 import type { Mod } from '../../src/mod';
