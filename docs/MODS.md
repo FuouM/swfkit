@@ -41,7 +41,7 @@ The fields of a mod:
 - `stage`: a box in twips in place of the stage. Its aspect sets the size of the drawing buffer. The player shows it when the mod has no `view`. The stage of the last mod with a stage applies.
 - `clip`: the box (twips) that the renderers fill with the background colour and clip the movie to. Default: `stage`. Make it larger than `stage` when `view` goes outside `stage`.
 - `view(tick)`: the box (twips, the aspect of `stage`) that a tick shows. Default: `stage`. The view of the last mod with a view applies.
-- `pen`: the pen of the lines. Default: the pen of Flash Player, whose width is a whole number of samples. With `exact` the width and the points of a line keep their fractions, and only the points of its outline go to whole samples. Then a line that scales slowly does not get thinner or thicker by a whole sample at one tick. One mod with `exact` sets it for all lines.
+- `pen`: the pen of the lines. Default: the pen of Flash Player, whose width is a whole number of samples. With `exact` the width and the points of a line keep their fractions, and only the points of its outline go to whole samples. Then a line that scales slowly does not get thinner or thicker by a whole sample at one tick. A long upright or level line that moves goes along with its shape: the pen of Flash Player puts such a line 1, 2 or 3 px wide on the px grid, so it moves in steps of 1 px. One mod with `exact` sets it for all lines.
 - `load(define, doc, replace)`: runs once when the playback starts. `define(c)` adds character `c` to the document and returns it with its new id (the ids come after those of the movie). `replace(id, c)` puts character `c` in place of character `id`: the objects keep their character id, and the mods after this one see `c`. `doc` has the characters of the movie and of the mods. `load` returns the edit of a tick: `(tick, f) => void`. Tick 0 shows the first frame to play.
 
 ## The edits of a tick
@@ -174,7 +174,12 @@ Look at the English text and the Japanese text side by side at the size of the p
 
 ## The mods of iosys_toho9_sansuukyoushitsu
 
+- `clean`: no lyric line. The movie has a switch for the line at its top right, which its scripts work. The mod shows what the switch shows: the line goes and the switch says "Lyric off". With `wide`, the captions stay where the movie has them.
 - `wide`: 16:9. The mod removes the two bars and shows the whole picture (y 23..336 px) and 38 px more on each side.
   - A background that ends near the edge of the stage stretches a little. The garden, the forest behind Suwako and the wall with the octagonal window keep their form (`sides.ts`): the garden already fills the picture, the forest goes on with the long forest of the first shot, and the wall gets more panel and rail.
   - The movie drops some objects at the edge of its stage while they still move: Marisa on the title, the bus, the passengers, Eirin, Cirno. `TRAVELS` in `sides.ts` lists them. They go on at their speed to the edge of the 16:9 box.
   - The lyric line moves up into the bottom of the picture, and in the chorus over the band of "◎バカ". Captions at the bottom of the picture move up over it (`CAPTIONS` in `wide.ts`).
+
+## The mods of lroom_marisa_stole
+
+- `clean`: no lyric lines. The line under the picture and the captions over the shot of the straw doll go. Words that are part of the picture stay (the count, the speech bubbles, the big words). It applies before `english`, because it finds the captions by the characters of the movie. With `wide`, the big words at 84 s keep their size, as there is no line to make room for.

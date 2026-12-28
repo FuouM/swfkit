@@ -109,6 +109,20 @@ test('a long line along the px grid moves to the px grid, a short one stays', ()
   expect(span(99, 4, 13)).toEqual([96, 100]);
 });
 
+test('a long line that moves a sample at a time goes along with the exact pen, and in steps of 1 px with the pen of Flash Player', () => {
+  // the left side of an upright line 3 px wide, as it moves right by a sample (1/4 px) a time
+  const left = (pen: 'flash' | 'exact') => Array.from({ length: 9 }, (_, tx) => {
+    const st = new Stroker(7);
+    st.stroke([0, 100, 0, 1, 100, 400], undefined, 0, { a: 1, b: 0, c: 0, d: 1, tx, ty: 0 }, 12, style({}), pen);
+    const f = st.edges.fill(true);
+    let x = 80;
+    while (!covers(f, x + 0.5, 200)) x++;
+    return x - 94;
+  });
+  expect(left('flash')).toEqual([2, 2, 2, 2, 6, 6, 6, 6, 10]);
+  expect(left('exact')).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+});
+
 test('a miter join is drawn only where the two edges still meet after they moved to the px grid', () => {
   const box = (o: number): PathData => [0, o, o, 1, o + 100, o, 1, o + 100, o + 100, 1, o, o + 100, 1, o, o];
   const s = style({ join: 'miter' });

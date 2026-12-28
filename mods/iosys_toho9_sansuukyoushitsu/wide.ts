@@ -15,7 +15,7 @@ import { box, mul } from '../../src/geom';
 import { defineMod, type Box } from '../../src/mod';
 import type { Instance } from '../../src/play';
 import { pathBox } from '../kit';
-import { blankLoader, inChorus, smoothStrips } from './fit';
+import { blankLoader, inChorus, LYRIC, LYRIC_ON, smoothStrips, SWITCH } from './fit';
 import { sides } from './sides';
 
 /** The 16:9 box around the picture (twips): the height of the picture (y 23..336 px), 38 px more on each side. */
@@ -24,10 +24,8 @@ const WIDE: Box = { x: -764, y: 460, width: 11128, height: 6260 };
 const FILL: Rect = { xmin: WIDE.x - 40, xmax: WIDE.x + WIDE.width + 40, ymin: WIDE.y - 40, ymax: WIDE.y + WIDE.height + 40 };
 /** A shape that spans less than this part of the 16:9 box is a part of the background: it does not stretch. */
 const MOST = 0.8;
-/** The bars, the cover of the area around the stage and the "Lyric on" switch (root depths). */
-const BARS = 240, COVER = 242, SWITCH = 259;
-/** The lyric line (root depth). */
-const LYRIC = 241;
+/** The bars and the cover of the area around the stage (root depths). */
+const BARS = 240, COVER = 242;
 /** The move of the lyric line from the lower bar into the bottom of the picture, and above the band (twips). */
 const LIFT = -460, OVER_BAND = -1180;
 /** The two bands of "◎バカ" in each chorus (root depths) and their width: 8 times the period of the pattern (twips, in
@@ -108,6 +106,8 @@ export default defineMod({
     return (tick, f) => {
       loader(tick, f);
       smoothStrips(tick, f);
+      // without the lyric line (the `clean` mod) the captions stay where the movie has them
+      const lyrics = f.at(LYRIC_ON) !== undefined;
       f.remove({ path: [BARS] });
       f.remove({ path: [COVER] });
       f.remove({ path: [SWITCH] });
@@ -131,7 +131,7 @@ export default defineMod({
       const lift = bands.length ? OVER_BAND : LIFT;
       f.edit({ path: [LYRIC] }, (c) => { c.matrix = { ...c.matrix, ty: c.matrix.ty + lift }; });
       for (const s of CAPTIONS) {
-        if (tick < s.from || tick > s.to) continue;
+        if (!lyrics || tick < s.from || tick > s.to) continue;
         const k = s.scale ?? 1;
         const place: Matrix = { a: k, b: 0, c: 0, d: k, tx: 4800 * (1 - k), ty: (s.top ?? 0) * (1 - k) + s.dy };
         for (const d of [...f.root.children.keys()]) {

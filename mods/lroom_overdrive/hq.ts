@@ -4,6 +4,9 @@
 //   12 s (shape 89), 1186 twips apart, as the rows of 12 s place them (each Tewi over the one to its right).
 // - The manga panel behind the game screen (shape 318, a bitmap of the panel, 58..67 s): the objects of the vector
 //   panel as they are on its last tick (57.9 s), at the same place (the bitmap and the panel have the same box).
+// The lines take the pen `exact` (Mod.pen). The pen of Flash Player moves a long upright or level line to the px grid
+// when it is 1, 2 or 3 px wide. The outlines of the movie are 1 px of the stage (3 px at 1080p), so in a moving figure
+// those lines went in steps of 1 px while the rest of the figure went in steps of 1/4 px.
 import { defineMod } from '../../src/mod';
 import { clipPlayback } from '../../src/play';
 import { children, composer, kid } from '../kit';
@@ -28,6 +31,7 @@ export default defineMod({
   id: 'hq',
   title: 'HQ (vector art)',
   movie: 'lroom_overdrive',
+  pen: 'exact',
   load: (define, doc) => {
     const row = Array.from({ length: COUNT }, (_, i) => kid(TEWI, COUNT - i, { matrix: { a: 1, b: 0, c: 0, d: 1, tx: FIRST_X + STEP * i, ty: Y } }));
     const pb = clipPlayback(doc), at = pb.player.at(pb.offset + PANEL_TICK);

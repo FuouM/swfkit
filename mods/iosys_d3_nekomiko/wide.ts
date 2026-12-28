@@ -4,19 +4,19 @@
 // in a straight vertical edge: the mod draws them wider. Of each such shape it keeps a copy whose lines and colours go
 // on past that edge in their own directions (edges.ts `extendEdge`), to the edge of the box. An object gets the
 // wide copy while that edge is outside the stage, so art that moves in from the side keeps its leading edge. Rows of
-// copies (the circles of the wipes, the row of Reimus in the band) get more copies at their own period (`ROWS`).
+// copies (the circles of the wipes) get more copies at their own period (`ROWS`).
 // Shots whose art cannot go on so get shapes of their own (art.ts).
 import type { Matrix, Rect, Shape, SwfDoc } from '../../src/format/doc';
 import { IDENTITY } from '../../src/format/reader';
 import { box, mul } from '../../src/geom';
 import { defineMod, object, type Box } from '../../src/mod';
 import type { Instance } from '../../src/play';
-import { mapPath, mapShape, pathBox, rect, shapeOf, subpaths, widen, type Move } from '../kit';
+import { mapPath, mapShape, pathBox, rect, shapeOf, solid, subpaths, widen, type Move } from '../kit';
 import {
   extendBubbleMask, extendBubbleRim, extendDangoReimu, extendHills, extendMarisa, extendSea, extendShrine,
   extendVeranda, extendVerandaLight, extendYeah,
 } from './art';
-import { extendEdge, fillGrid } from './edges';
+import { extendEdge, fillGrid, tileSides } from './edges';
 
 /** The 16:9 box around the stage height. */
 const FULL: Box = { x: -1422, y: 0, width: 12444, height: 7000 };
@@ -159,19 +159,19 @@ const STRETCHES: Stretch[] = [
   // the band of Reimus between two pink bars: the mask of the flowers and the border lines of the band
   { from: 2150, to: 2880, k: 1.35, chars: new Set([43, 398]) },
 ];
-/** Grounds with art on them that zoom (the flowers behind the yin-yang of the first shots, shape 13 in a sprite that
- *  scales): on each tick each grows evenly about its centre, just enough to cover the box across, so the flowers keep
- *  their form. */
-const COVERS = new Set([13]);
+/** The flowers behind the yin-yang of the first shots (0..11 s), in a sprite that the movie zooms out. The pattern repeats
+ *  across at its own width: copies of its sides, up to `reach` twips past each edge, fill the box at each scale of the
+ *  zoom, so the zoom stays that of the movie. */
+const GROUND = { char: 13, reach: 2400 };
 
 /** The ticks of the band of Reimus, where the patterned panels are wider. */
 const BAND_TICKS = [2150, 2880];
 const PANEL_K = 1.35;
 
 /** Rows of equal objects at the root, `shift` twips long: the mod adds a copy of each object one `shift` to the left
- *  and one to the right, where the copy is in the box. `chars`: the objects of the row. Without it, the row is each
- *  character that the root shows a multiple of 8 times (the row of Reimus: 4 Reimus and their 4 shadows). */
-interface Row { from: number; to: number; shift: number; chars?: ReadonlySet<number> }
+ *  and one to the right, where the copy is in the box. `chars`: the objects of the row. The row of 4 Reimus in the band
+ *  is not one of these: a copy would show only a cut-off part of a Reimu at each edge of the box. */
+interface Row { from: number; to: number; shift: number; chars: ReadonlySet<number> }
 /** The circles of the wipes (three steps of one circle). */
 const WIPE = new Set([302, 303, 304]);
 const ROWS: Row[] = [
@@ -179,19 +179,47 @@ const ROWS: Row[] = [
   { from: 1410, to: 1446, shift: 9504, chars: WIPE },
   // the wipe out of the sea: rows of 11 circles, 50 px apart
   { from: 1602, to: 1642, shift: 11000, chars: WIPE },
-  // the band: 4 Reimus 142.9 px apart
-  { from: 2150, to: 2880, shift: 11432 },
 ];
 
 /** The last panel of the comic strip (55..60 s): its mask, its art and its black border. The strip moves to the left
  *  and the right edge of this panel comes into the box: the panel goes on to the right. In the art, the ground goes on
  *  to the right, and the ends of the rays of the sun (path 3) and of their shadow (path 2) move out from the centre of
  *  the sun, so the rays keep their angles. */
-const AKI = { from: 1686, to: 1806, mask: 336, art: 337, border: 338 };
+const AKI = { from: 1666, to: 1806, mask: 336, art: 337, border: 338 };
 /** Points right of this x (twips) move: those of the mask, the border and the ground by `AKI_OUT`. */
 const AKI_EDGE = 3600, AKI_OUT = 8000;
 /** The centre of the sun (twips), the offset of the shadow of the rays, and the scale of the rays about the centre. */
 const SUN: readonly [number, number] = [-2470, -1876], RAY_SHADOW: readonly [number, number] = [158, 90], RAY_K = 2.25;
+
+/** The comic strip (54..60 s) moves to the left as one. The movie drops its first panel (tick 1731) and places its last
+ *  one (tick 1686) when they are outside the stage, but they are still, or already, inside the box. The mod shows them
+ *  on the ticks `from`..`to` too, at their distance `dx` (twips) from the middle panel, which is there all the time. */
+interface Panel { from: number; to: number; dx: number; y: number; k: number; parts: readonly { char: number; depth: number; clip?: number }[] }
+const STRIP_MIDDLE = { char: 329, depth: 19 };
+const STRIP: readonly Panel[] = [
+  { from: 1732, to: 1750, dx: -7188, y: 4359, k: 0.9453277587890625, parts: [{ char: 330, depth: 25 }, { char: 331, depth: 26, clip: 30 }, { char: 332, depth: 29 }] },
+  { from: AKI.from, to: 1685, dx: 6532, y: 4205, k: 0.9160919189453125, parts: [{ char: AKI.mask, depth: 1, clip: 8 }, { char: AKI.art, depth: 7 }, { char: AKI.border, depth: 9 }] },
+];
+
+/** The wipe out of the shot of the coins (47 s) goes up. It opens at the bottom from tick 1428, but the movie changes
+ *  the shot under it at tick 1435 only, so the coins and the "¥300" come back below the wipe. The wipe covers the
+ *  middle of the picture on all of these ticks: the mod shows the next shot (Reimu on the veranda, as at tick 1435)
+ *  below the line `y`, and the coins stay above it. The parts go between the coins (up to depth 16) and the circles
+ *  (from depth 17). */
+const REVEAL = { from: 1427, to: 1434, y: 3500, depth: 16.1 };
+/** The shot of the veranda at tick 1435. `room`: the parts with the matrix of the room, the others have that of Reimu. */
+const VERANDA: readonly { char: number; depth: number; clip?: number; at: 'stage' | 'room' | 'reimu' }[] = [
+  { char: 305, depth: 1, at: 'stage' },
+  { char: 306, depth: 20, clip: 24, at: 'room' }, { char: 307, depth: 23, at: 'room' }, { char: 308, depth: 26, at: 'room' },
+  { char: 309, depth: 27, at: 'reimu' }, { char: 310, depth: 30, at: 'reimu' }, { char: 311, depth: 31, at: 'reimu' },
+  { char: 312, depth: 32, at: 'reimu' }, { char: 313, depth: 33, at: 'reimu' }, { char: 314, depth: 35, at: 'reimu' },
+  { char: 315, depth: 38, at: 'reimu' }, { char: 316, depth: 39, at: 'room' },
+];
+const VERANDA_AT: Record<'stage' | 'room' | 'reimu', Matrix> = {
+  stage: IDENTITY,
+  room: { a: 1, b: 0, c: 0, d: 1, tx: 4530, ty: 3613 },
+  reimu: { a: 0.8867340087890625, b: 0, c: 0, d: 0.8867340087890625, tx: 4527, ty: 4061 },
+};
 
 /** The bath (71 s): a turned panel with a dark gradient and a fog at its foot (path 23). Its corners come into the box:
  *  the gradient grows about the centre of the panel, the fog grows to the sides and down. */
@@ -328,6 +356,7 @@ export default defineMod({
     }).id;
 
     const extraArt = new Map<number, number>([
+      [GROUND.char, define(tileSides(shape(GROUND.char), GROUND.reach)).id],
       [51, define(extendMarisa(shape(51))).id],
       [HILLS, define(extendHills(shape(HILLS))).id],
       [SHRINE, define(extendShrine(shape(SHRINE))).id],
@@ -340,9 +369,20 @@ export default defineMod({
       [555, define(extendDangoReimu(shape(555))).id],
     ]);
 
+    // the next shot under the wipe, below the line: a mask, then the parts at their depths scaled into the free gap
+    const at = (depth: number) => REVEAL.depth + depth / 100;
+    const below = define(solid([rect({ xmin: FULL.x, xmax: FULL.x + FULL.width, ymin: REVEAL.y, ymax: FULL.height + 400 })], [0, 0, 0, 255])).id;
+    const reveal: Instance[] = [
+      { ...object({ char: below, depth: at(0) }), clip: at(50) },
+      ...VERANDA.map((p) => ({
+        ...object({ char: p.char, depth: at(p.depth), matrix: VERANDA_AT[p.at] }), ...(p.clip === undefined ? {} : { clip: at(p.clip) }),
+      })),
+    ];
+    const strip = STRIP.map((p) => ({ ...p, parts: p.parts.map((o) => ({ ...object(o), clip: o.clip })) }));
+
     const closeupHills = object({ char: extraArt.get(HILLS)!, depth: 5 });
 
-    const changes: { path: number[]; to: number | null; k: number; cx: number | null; even?: [number, number] }[] = [];
+    const changes: { path: number[]; to: number | null; k: number; cx: number | null }[] = [];
     const walk = (n: Instance, m: Matrix, path: number[], tick: number, s: Stretch | undefined) => {
       for (const c of n.children.values()) {
         if (!c.visible) continue;
@@ -354,14 +394,6 @@ export default defineMod({
           const force = FORCES.find((x) => tick >= x.from && tick <= x.to && x.chars.has(c.char));
           const lo = force?.side === 'lo' || onEdge(cm, ch.bounds, w.x0), hi = force?.side === 'hi' || onEdge(cm, ch.bounds, w.x1);
           to = lo && hi ? w.both : lo ? w.lo : hi ? w.hi : null;
-        }
-        if (COVERS.has(c.char) && ch?.kind === 'shape') {
-          const b = box(cm, ch.bounds), mid = (b.xmin + b.xmax) / 2, half = (b.xmax - b.xmin) / 2;
-          const need = Math.max(mid - FULL.x, FULL.x + FULL.width - mid) / half;
-          if (need > 1) {
-            const r = ch.bounds;
-            changes.push({ path: [...path, c.depth], to: null, k: need, cx: null, even: [(r.xmin + r.xmax) / 2, (r.ymin + r.ymax) / 2] });
-          }
         }
         const k = s?.chars.has(c.char) ? s.k : 1;
         if (to !== null || k !== 1) {
@@ -378,9 +410,16 @@ export default defineMod({
       return x1 > FULL.x && x0 < FULL.x + FULL.width;
     };
     const copies: Instance[] = [];
-    const counts = new Map<number, number>();
     return (tick, f) => {
       f.remove({ path: [FRAME] });
+      // first, so that the rules below also widen these objects
+      if (tick >= REVEAL.from && tick <= REVEAL.to) for (const o of reveal) f.add(o);
+      for (const p of strip) {
+        const middle = tick >= p.from && tick <= p.to ? f.at([STRIP_MIDDLE.depth]) : undefined;
+        if (middle?.char !== STRIP_MIDDLE.char) continue;
+        const matrix = { a: p.k, b: 0, c: 0, d: p.k, tx: middle.matrix.tx + p.dx, ty: p.y };
+        for (const o of p.parts) f.add({ ...o, matrix });
+      }
       f.swap(extraArt);
       if (tick >= CLOSEUP.from && tick <= CLOSEUP.to) {
         // the shot comes out of a darker picture: the hills take the colours of the shrine
@@ -402,9 +441,8 @@ export default defineMod({
       }
       changes.length = 0;
       walk(f.root, IDENTITY, [], tick, STRETCHES.find((x) => tick >= x.from && tick <= x.to));
-      for (const { path, to, k, cx, even } of changes) {
+      for (const { path, to, k, cx } of changes) {
         f.edit({ path }, (o) => {
-          if (even) { o.matrix = scaled(o.matrix, k, even[0], even[1]); return; }
           if (to !== null) o.char = to;
           if (k === 1 || cx === null) return;
           // wider by k about the centre of the shape, which stays in place
@@ -445,11 +483,8 @@ export default defineMod({
       const row = ROWS.find((x) => tick >= x.from && tick <= x.to);
       if (row) {
         copies.length = 0;
-        counts.clear();
-        if (!row.chars) for (const c of f.root.children.values()) counts.set(c.char, (counts.get(c.char) ?? 0) + 1);
         for (const c of f.root.children.values()) {
-          const n = counts.get(c.char) ?? 0;
-          if (row.chars ? !row.chars.has(c.char) : n < 8 || n % 8 !== 0) continue;
+          if (!row.chars.has(c.char)) continue;
           for (const dx of [-row.shift, row.shift]) {
             const matrix = { ...c.matrix, tx: c.matrix.tx + dx };
             if (!inView(matrix, c.char)) continue;

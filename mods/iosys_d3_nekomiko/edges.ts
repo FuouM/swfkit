@@ -142,6 +142,23 @@ export function movePath(p: DrawPath, dx: number, dy = 0): DrawPath {
   return { ...p, path: mapPath(p.path, (x, y) => [x + dx, y + dy]) };
 }
 
+/** Shape `s`, a pattern that repeats across at the width of its box, with the parts of its two neighbours that come
+ *  within `reach` twips of it. The copies draw under the shape, and their cut edges go `lap` twips under it, so no line
+ *  shows where they meet. */
+export function tileSides(s: Shape, reach: number, lap = 40): Shape {
+  const { xmin, xmax } = s.bounds, width = xmax - xmin;
+  const side = (dir: -1 | 1): DrawPath[] => s.paths.flatMap((p) => {
+    const path = subpaths(p.path).flatMap((c) => {
+      const b = pathBox(c);
+      if (dir < 0 ? b.xmax < xmax - reach : b.xmin > xmin + reach) return [];
+      // the edge of the copy that meets the shape
+      return mapPath(c, (x, y) => [x + dir * width - ((dir < 0 ? x >= xmax : x <= xmin) ? dir * lap : 0), y]);
+    });
+    return path.length ? [{ ...p, path }] : [];
+  });
+  return withBounds(s, [...side(-1), ...side(1), ...s.paths]);
+}
+
 /** A pattern of equal dots on a slanted grid: the centres of `dots` give the grid, and copies of one dot go to each
  *  place of the grid in `area` that has no dot. `reach` is the distance of two neighbours at most. */
 export function fillGrid(dots: readonly PathData[], area: Rect, reach: number): PathData[] {
