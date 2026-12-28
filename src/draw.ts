@@ -4,7 +4,7 @@
 //   begin  the px of the context under the frame box go into the frame buffer (each px into its samples)
 //   draw   the movie at a tick (stage colour, stage clip), or drawList: any display list
 //   end    each px is the mean of its samples in bytes; the px go back into the context (straight alpha)
-// A fill or a line covers the samples that scan.ts finds and paints them in bytes. A mask counts in the buffer
+// A fill or a line covers the samples that scan.ts finds and paints them in bytes. An open mask is in the buffer
 // (`Samples.masks`). A group (filters, a blend mode, a cached bitmap that changed in parts) draws into a buffer of
 // its own, runs its filters and composites in bytes. A 3D object draws flat into a picture and maps it through its
 // homography. Only the lines of an edit text come from Canvas2D (`fillText`), as in the GPU renderer.
@@ -22,7 +22,7 @@ import { SpanRuns } from './spans';
 import { lineWidth, penWidth, Stroker } from './stroker';
 import { origin, SaffronCache, saffronDraws, type SaffronBitmap } from './saffron';
 import {
-  BitmapPaint, composite, cover, CxBytes, fillBox, GradientPaint, groupFilters, maskDown, maskUp,
+  BitmapPaint, composite, cover, CxBytes, fillBox, GradientPaint, groupFilters, maskAdd, maskEnd, maskOpen,
   type Paint as SoftPaint, Samples, SolidPaint, TextPaint, warp,
 } from './soft';
 import { imageBytes, Texels } from './texels';
@@ -70,8 +70,8 @@ export class SwfRenderer {
   private groups: Samples[] = [];
   private flats: Samples[] = [];
   private maps: Samples[] = [];
-  /** The px of a flat picture (premultiplied bytes). */
-  private picture = new Uint8ClampedArray(0);
+  /** The px of a flat picture (premultiplied colours of soft.ts). */
+  private picture = new Int32Array(0);
   /** The buffer that draws go into now, and the open masks in it. */
   private target = this.frame;
   private level = 0;
@@ -124,7 +124,7 @@ export class SwfRenderer {
     if (x1 <= x0 || y1 <= y0) return;
     this.begin(ctx, x0, y0, x1 - x0, y1 - y0);
     const [cr, cg, cb, ca] = solidColor(cxColor(doc.background), undefined);
-    fillBox(this.frame, r.xmin * SS, r.ymin * SS, r.xmax * SS, r.ymax * SS, this.solid.set(cr, cg, cb, ca).c);
+    fillBox(this.frame, r.xmin * SS, r.ymin * SS, r.xmax * SS, r.ymax * SS, this.solid.set(cr, cg, cb, ca));
     this.rootView = scaled(view, SS);
     this.list(this.player.at(tick), view, px);
     this.rootView = null;
@@ -439,28 +439,29 @@ export class SwfRenderer {
 
   // ------------------------------------------------------------ masks
 
-  /** Opens a mask: the count of each sample goes up by 1 inside the union of its fills (each the samples that it
-   *  covers). */
+  /** Opens a mask: draws change only the samples inside the union of its fills (each the samples that it covers) and
+   *  inside the masks that are open. */
   private pushMask(inst: Instance, m: Matrix) {
     if (this.dry) return;
-    const n = this.level;
-    if (n >= LEVELS) throw new Error(`swf draw: more than ${LEVELS} nested masks`);
+    const n = this.level + 1;
+    if (n > LEVELS) throw new Error(`swf draw: more than ${LEVELS} nested masks`);
     const up = (key: string, path: () => [PathData, PathData?], gm: Matrix, r: number) => {
       const s = this.scan(key, path, gm, r);
-      if (s.rects.length) maskUp(this.target, s.rects, gm.tx, gm.ty, n);
+      if (s.rects.length) maskAdd(this.target, s.rects, gm.tx, gm.ty, n);
     };
+    maskOpen(this.target, n);
     eachMaskFill(
       this.player, inst, m, inst.char, 1,
       (s, k, gm, r) => up(`${s.id}:${k}`, () => [s.paths[k]!.path, endOf(s, k)], gm, r),
       (font, g, gm) => up(`f${font.id}:${g}`, () => [font.glyphs[g] ?? []], gm, 0),
     );
-    this.level = n + 1;
+    maskEnd(this.target, n);
+    this.level = n;
   }
 
   /** Closes the innermost mask. */
   private popMask() {
     if (this.dry) return;
-    maskDown(this.target, this.level);
     this.level--;
   }
 
@@ -559,9 +560,9 @@ export class SwfRenderer {
     if (c.filters?.length) groupFilters(f, c.filters, (s * 20) / SS, this.failed);
     // the picture: each px the mean of its samples in bytes
     const pw = fw / SS, ph = fh / SS, mp = margin / SS;
-    if (this.picture.length < pw * ph * 4) this.picture = new Uint8ClampedArray(pw * ph * 4);
+    if (this.picture.length < pw * ph) this.picture = new Int32Array(pw * ph);
     const pic = this.picture;
-    for (let Y = 0; Y < ph; Y++) for (let X = 0; X < pw; X++) f.mean(X + mp, Y + mp, pic, (Y * pw + X) * 4);
+    for (let Y = 0; Y < ph; Y++) for (let X = 0; X < pw; X++) pic[Y * pw + X] = f.mean((Y + mp) * f.w + X + mp);
     const a = (this.maps[nest] ??= new Samples());
     a.reset(Math.floor(x0 / SS), Math.floor(y0 / SS), Math.ceil(x1 / SS) - Math.floor(x0 / SS), Math.ceil(y1 / SS) - Math.floor(y0 / SS));
     warp(a, pic, pw, ph, inv, x0, y0, x1, y1);
