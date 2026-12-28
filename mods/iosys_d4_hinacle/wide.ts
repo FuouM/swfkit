@@ -101,7 +101,7 @@ const ART: readonly [ids: readonly number[], make: (a: Art) => Art][] = [
   [[667], (a) => mirror(deeper(a, 3900, () => true), -5250, 5350)],
   [[668], (a) => mirror(onward(a, null, 5350, FAR), -5250, null)],
   [[669], land(-5250, null)],
-  [[533], land(-5250, 6830)],
+  [[533], (a) => mirror(deeper(a, 3800, (k) => k === 1), -5250, 6830)],
   [[673], land(-5310, 5350)],
   [[723, 740, 765], land(-5250, 5290)],
   [[928], land(-7680, 8145)],
