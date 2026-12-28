@@ -33,7 +33,7 @@ import { SoundClock } from './clock';
 import { mountModsMenu } from './mods-menu';
 import { playbackOf, type Playback } from './playback';
 import { pickRenderFile, renderVideo } from './render';
-import { SoftDraw } from './softdraw';
+import { SoftDraw, softWorkers, type SoftJob, type SoftPicture } from './softdraw';
 import { sw, themeMenu } from './soulwindow';
 import { mountSurprises } from './surprises';
 
@@ -148,6 +148,9 @@ interface Soft {
   draw: SoftDraw;
   /** The newest frame that it was asked for. A later tick with the same picture takes the place of its tick. */
   asked: { tick: number; done: boolean };
+  /** The page time of the last frame on the canvas, and the time between two frames of playback (ms). */
+  at: number;
+  gap: number;
   /** It has shown a frame. Until then the canvas on screen is the one before it. */
   shown: boolean;
   /** The last frame failed, and the status says so. */
@@ -376,8 +379,8 @@ function attachRenderer(o: Open, render = false) {
     // its own players run half a second ahead (as the perf page)
     o.ahead = new ScanAhead(() => playbackOf(o.movie.name, o.doc, o.mods, o.secrets, steadyLines.checked).player, pool, Math.max(6, Math.round(o.movie.fps * 0.5)));
   } else {
-    const draw = new SoftDraw({ name: o.movie.name, doc: o.doc, mods: o.mods, steady: steadyLines.checked }, o.media);
-    o.soft = { draw, asked: { tick: -1, done: true }, shown: false, failed: false, unsupported: [] };
+    const draw = new SoftDraw({ name: o.movie.name, doc: o.doc, mods: o.mods, steady: steadyLines.checked }, o.media, o.media.videos.size ? 1 : softWorkers(w, h, navigator.hardwareConcurrency || 4));
+    o.soft = { draw, asked: { tick: -1, done: true }, at: 0, gap: 0, shown: false, failed: false, unsupported: [] };
   }
   if (useGpu || first) {
     gpuCanvas.hidden = !useGpu;
@@ -579,7 +582,11 @@ function scanAhead(o: Open, tick: number) {
 /** Shows `tick`. A tick with the picture that is on the canvas draws only when `always` is true. */
 function paint(o: Open, tick: number, always = true) {
   if (o.soft) {
-    void paintSoft(o, o.soft, tick);
+    if (playing && !o.media.videos.size) playSoft(o, o.soft, tick);
+    else {
+      o.soft.draw.stop();
+      void paintSoft(o, o.soft, tick);
+    }
     return;
   }
   const t0 = performance.now();
@@ -623,6 +630,63 @@ function endSoftNote() {
   if (status.textContent === SOFT_NOTE) showStatus('');
 }
 
+/** The frame of `tick` for the worker of the Canvas2D renderer. */
+function softJob(o: Open, tick: number): SoftJob {
+  const { view, px } = viewAt(o, tick);
+  return { tick, w: o.w, h: o.h, view, px, clicks: o.secrets?.clicks ?? null, videos: videosAt(o, tick) };
+}
+
+/** Shows frame `p` of the Canvas2D renderer, the picture of `tick`. */
+function showSoft(o: Open, s: Soft, p: SoftPicture, tick: number) {
+  if (c2d.width !== p.w || c2d.height !== p.h) {
+    c2d.width = p.w;
+    c2d.height = p.h;
+  }
+  ctx2d.putImageData(new ImageData(p.data, p.w, p.h), 0, 0);
+  gpuCanvas.hidden = true;
+  c2d.hidden = false;
+  if (s.failed) showStatus('');
+  s.failed = false;
+  s.shown = true;
+  renderMs = p.ms;
+  const now = performance.now();
+  s.gap = playing && s.gap ? s.gap * 0.9 + (now - s.at) * 0.1 : p.ms;
+  s.at = now;
+  if (p.unsupported.length !== s.unsupported.length) {
+    s.unsupported = p.unsupported;
+    renderInfo(o);
+  }
+  onScreen(o, tick);
+  if (playing || !s.draw.busy) endSoftNote();
+}
+
+function softFailed(o: Open, s: Soft, e: unknown) {
+  if (o.soft !== s) return;
+  endSoftNote();
+  o.same.reset();
+  s.failed = true;
+  showStatus(`Canvas2D cannot draw this frame at ${o.w}\u00d7${o.h}: ${e instanceof Error ? e.message : String(e)}. Try a lower RES or the GPU renderer`, true);
+}
+
+/** Playback with the Canvas2D renderer is at `tick`: its workers make the frames after it, and the newest one that is
+ *  ready and not after `tick` goes on the canvas. */
+function playSoft(o: Open, s: Soft, tick: number) {
+  lastTick = tick;
+  // the next frame of a pause is drawn whatever was asked before
+  o.same.reset();
+  if (!s.shown) startSoftNote(o, s);
+  const show = () => {
+    if (open !== o || o.soft !== s || !playing) return;
+    const p = s.draw.take(lastTick);
+    if (p) showSoft(o, s, p.picture, p.tick);
+  };
+  s.draw.play({
+    tick, end: o.offset + o.movie.play.frames - 1, fps: o.movie.fps * speed, job: (t) => softJob(o, t),
+    ready: show, failed: (e) => softFailed(o, s, e),
+  });
+  show();
+}
+
 /** Asks the Canvas2D renderer for `tick` and shows it when it is done. A frame takes up to many seconds, so a tick with
  *  the picture that it was asked for last never draws again (but a video has frames of its own). */
 async function paintSoft(o: Open, s: Soft, tick: number) {
@@ -637,31 +701,12 @@ async function paintSoft(o: Open, s: Soft, tick: number) {
   s.asked = asked;
   startSoftNote(o, s);
   try {
-    const p = await s.draw.draw(() => ({ tick, w: o.w, h: o.h, view, px, clicks: o.secrets?.clicks ?? null, videos: videosAt(o, tick) }));
+    const p = await s.draw.draw(() => softJob(o, tick), tick);
     if (!p || o.soft !== s) return;
-    if (c2d.width !== p.w || c2d.height !== p.h) {
-      c2d.width = p.w;
-      c2d.height = p.h;
-    }
-    ctx2d.putImageData(new ImageData(p.data, p.w, p.h), 0, 0);
-    gpuCanvas.hidden = true;
-    c2d.hidden = false;
-    if (s.failed) showStatus('');
-    s.failed = false;
-    s.shown = asked.done = true;
-    renderMs = p.ms;
-    if (p.unsupported.length !== s.unsupported.length) {
-      s.unsupported = p.unsupported;
-      renderInfo(o);
-    }
-    onScreen(o, asked.tick);
-    if (playing || !s.draw.busy) endSoftNote();
+    asked.done = true;
+    showSoft(o, s, p, asked.tick);
   } catch (e) {
-    if (o.soft !== s) return;
-    endSoftNote();
-    o.same.reset();
-    s.failed = true;
-    showStatus(`Canvas2D cannot draw this frame at ${o.w}\u00d7${o.h}: ${e instanceof Error ? e.message : String(e)}. Try a lower RES or the GPU renderer`, true);
+    softFailed(o, s, e);
   }
 }
 
@@ -694,6 +739,7 @@ function showClicks(o: Open) {
   o.modded?.refresh();
   o.gpu?.dropRunsAhead();
   o.ahead?.refresh();
+  o.soft?.draw.stop();
   if (lastTick >= 0) paint(o, lastTick);
   showSecrets();
 }
@@ -729,6 +775,8 @@ function loop(now: number) {
   } else if (lastTick >= 0) scanAhead(open, lastTick);
   if (shownPlaying !== playing) {
     shownPlaying = playing;
+    // the Canvas2D renderer can leave out the frame of the pause in playback
+    if (!playing && open.soft && lastTick >= 0) paint(open, lastTick);
     frame.setPlaying(playing);
     btnPlay.innerHTML = playing ? ICON.pause : ICON.play;
     btnPlay.classList.toggle('daw-on', playing);
@@ -741,7 +789,7 @@ function loop(now: number) {
   if (now - lastStats < 500) return;
   lastStats = now;
   // the page draws faster than the worker of the Canvas2D renderer
-  const fps = `${(1000 / (open.soft ? Math.max(frameMs, renderMs) : frameMs)).toFixed(open.soft && renderMs > 100 ? 1 : 0)} FPS`, ms = `${renderMs.toFixed(1)} ms`;
+  const fps = `${(1000 / (open.soft ? Math.max(frameMs, open.soft.gap) : frameMs)).toFixed(open.soft && open.soft.gap > 100 ? 1 : 0)} FPS`, ms = `${renderMs.toFixed(1)} ms`;
   fpsText.textContent = fps;
   msText.textContent = ms;
   // the group box title is not on the screen in fullscreen: the bar carries the same numbers
@@ -865,6 +913,8 @@ async function render() {
           paint(o, tick);
           return gpuCanvas;
         }
+        // the other workers make the frames after it
+        if (!o.media.videos.size) o.soft.draw.ahead({ tick, end: o.offset + frames - 1, fps: 0, job: (t) => softJob(o, t) });
         await paintSoft(o, o.soft, tick);
         job.signal.throwIfAborted();
         // the status has the reason
