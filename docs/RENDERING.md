@@ -123,6 +123,14 @@ Scans ahead of playback (`swfkit/scanpool`). The scans of large paths and the sp
 - One fill at two places of a tick with the same linear matrix is one scan with the rows of both places.
 - A line that moves without a new scale finds itself again: it has at most 16 places in a px. Before, each move was a new outline: the walls of Tewis of lroom_overdrive (hq, wide: up to 120 Tewis of 5 lines, each moving on each tick) took 140 to 260 ms of scans a tick, and now take about 3 ms.
 - A fill or a line with no sample in the target (its margin counts) does not draw. In those walls more than half of the Tewis are outside the picture.
+- A span run job sends only the rectangles that its worker does not have yet: most layers of a frame were in the frame before, moved.
+- A tick with the picture of the tick before it is not planned again (`SamePicture`, below).
+
+Less work for each frame (the CPU times are in the pull request that made these changes):
+
+- `SamePicture` (`swfkit/same`) compares the display list of a tick, its view and its px with those of the tick before. When all is the same (2 to 20 % of the ticks of the six movies), the web player keeps the picture on the canvas and draws nothing. A movie with an embedded video always draws.
+- The cache of covered samples has one key for a shape (its id, linear matrix and morph ratio; for lines also the place in a px), and the paths of the shape are an array under it.
+- A fill with alpha reads a copy of the target under its box. The draws before it render first only when one of them writes px in that box (`inked`), so shades that do not meet share one render of the target.
 
 Other first-time costs move to the load. `warm` makes the targets of groups and filters (for a movie with filters, blend modes, cached bitmaps, motion tweens or mods) with room for the largest margin, and clears them: the first draw into a new target of that size costs the GPU about 14 ms. A larger margin uses the same targets (it draws in more of each target). The runs of a flush draw in parts of at most 65536 rectangles, from the smallest of three buffer sizes that holds them (made at its first use), so no draw buffer grows.
 

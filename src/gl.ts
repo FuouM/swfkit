@@ -134,21 +134,17 @@ function send(a: THREE.BufferAttribute | THREE.InterleavedBuffer, n: number) {
 export class RunBuffer {
   private rects: THREE.InstancedInterleavedBuffer;
   private colours: THREE.InstancedInterleavedBuffer;
-  private words: Uint32Array;
   private geos: { g: THREE.InstancedBufferGeometry; from: number }[] = [];
-  /** `size`: the most rectangles it holds. */
-  constructor(readonly size: number) {
-    const bytes = new Uint8Array(4 * size);
-    this.words = new Uint32Array(bytes.buffer);
-    this.rects = new THREE.InstancedInterleavedBuffer(new Float32Array(4 * size), 4);
-    this.colours = new THREE.InstancedInterleavedBuffer(bytes, 4);
+  /** `size`: the most rectangles it holds. It sends the start of `rects` (x0, y0, x1, y1) and of `words` (colours: r, g,
+   *  b, a bytes, one word each), arrays that buffers of other sizes can share: no copy of its own. */
+  constructor(readonly size: number, rects: Float32Array, words: Uint32Array) {
+    this.rects = new THREE.InstancedInterleavedBuffer(rects.subarray(0, 4 * size), 4);
+    this.colours = new THREE.InstancedInterleavedBuffer(new Uint8Array(words.buffer, words.byteOffset, 4 * size), 4);
   }
-  /** Takes rectangles (x0, y0, x1, y1) and colours (r, g, b, a bytes, one word each), sent at the next draw. */
-  set(rects: Float32Array, words: Uint32Array) {
-    this.rects.array.set(rects);
-    this.words.set(words);
-    send(this.rects, rects.length);
-    send(this.colours, words.length * 4);
+  /** The first `n` rectangles and colours go to the GPU at the next draw. */
+  send(n: number) {
+    send(this.rects, n * 4);
+    send(this.colours, n * 4);
   }
   /** The geometry of run `k` of the flush: `n` rectangles from rectangle `from` on. Run 0 starts at 0. */
   part(k: number, from: number, n: number): THREE.InstancedBufferGeometry {
@@ -259,6 +255,8 @@ export class FSPass {
     this.mesh = new THREE.Mesh(fullscreen(), this.mat);
     this.mesh.frustumCulled = false;
     this.scene.add(this.mesh);
+    // nothing moves: every matrix stays the identity
+    this.scene.matrixWorldAutoUpdate = this.cam.matrixWorldAutoUpdate = false;
   }
   get u() { return this.mat.uniforms; }
   /** Draws the pass once into 1 px (at load), so that its program is ready. The render target stays as it was. */
