@@ -11,7 +11,7 @@ import { IDENTITY } from '../../src/format/reader';
 import { box, mul } from '../../src/geom';
 import { defineMod, object, type Box } from '../../src/mod';
 import type { Instance } from '../../src/play';
-import { mapPath, mapShape, pathBox, rect, shapeOf, subpaths, widen, type Move } from '../kit';
+import { mapPath, mapShape, pathBox, rect, shapeOf, solid, subpaths, widen, type Move } from '../kit';
 import {
   extendBubbleMask, extendBubbleRim, extendDangoReimu, extendHills, extendMarisa, extendSea, extendShrine,
   extendVeranda, extendVerandaLight, extendYeah,
@@ -187,11 +187,41 @@ const ROWS: Row[] = [
  *  and the right edge of this panel comes into the box: the panel goes on to the right. In the art, the ground goes on
  *  to the right, and the ends of the rays of the sun (path 3) and of their shadow (path 2) move out from the centre of
  *  the sun, so the rays keep their angles. */
-const AKI = { from: 1686, to: 1806, mask: 336, art: 337, border: 338 };
+const AKI = { from: 1666, to: 1806, mask: 336, art: 337, border: 338 };
 /** Points right of this x (twips) move: those of the mask, the border and the ground by `AKI_OUT`. */
 const AKI_EDGE = 3600, AKI_OUT = 8000;
 /** The centre of the sun (twips), the offset of the shadow of the rays, and the scale of the rays about the centre. */
 const SUN: readonly [number, number] = [-2470, -1876], RAY_SHADOW: readonly [number, number] = [158, 90], RAY_K = 2.25;
+
+/** The comic strip (54..60 s) moves to the left as one. The movie drops its first panel (tick 1731) and places its last
+ *  one (tick 1686) when they are outside the stage, but they are still, or already, inside the box. The mod shows them
+ *  on the ticks `from`..`to` too, at their distance `dx` (twips) from the middle panel, which is there all the time. */
+interface Panel { from: number; to: number; dx: number; y: number; k: number; parts: readonly { char: number; depth: number; clip?: number }[] }
+const STRIP_MIDDLE = { char: 329, depth: 19 };
+const STRIP: readonly Panel[] = [
+  { from: 1732, to: 1750, dx: -7188, y: 4359, k: 0.9453277587890625, parts: [{ char: 330, depth: 25 }, { char: 331, depth: 26, clip: 30 }, { char: 332, depth: 29 }] },
+  { from: AKI.from, to: 1685, dx: 6532, y: 4205, k: 0.9160919189453125, parts: [{ char: AKI.mask, depth: 1, clip: 8 }, { char: AKI.art, depth: 7 }, { char: AKI.border, depth: 9 }] },
+];
+
+/** The wipe out of the shot of the coins (47 s) goes up. It opens at the bottom from tick 1428, but the movie changes
+ *  the shot under it at tick 1435 only, so the coins and the "¥300" come back below the wipe. The wipe covers the
+ *  middle of the picture on all of these ticks: the mod shows the next shot (Reimu on the veranda, as at tick 1435)
+ *  below the line `y`, and the coins stay above it. The parts go between the coins (up to depth 16) and the circles
+ *  (from depth 17). */
+const REVEAL = { from: 1427, to: 1434, y: 3500, depth: 16.1 };
+/** The shot of the veranda at tick 1435. `room`: the parts with the matrix of the room, the others have that of Reimu. */
+const VERANDA: readonly { char: number; depth: number; clip?: number; at: 'stage' | 'room' | 'reimu' }[] = [
+  { char: 305, depth: 1, at: 'stage' },
+  { char: 306, depth: 20, clip: 24, at: 'room' }, { char: 307, depth: 23, at: 'room' }, { char: 308, depth: 26, at: 'room' },
+  { char: 309, depth: 27, at: 'reimu' }, { char: 310, depth: 30, at: 'reimu' }, { char: 311, depth: 31, at: 'reimu' },
+  { char: 312, depth: 32, at: 'reimu' }, { char: 313, depth: 33, at: 'reimu' }, { char: 314, depth: 35, at: 'reimu' },
+  { char: 315, depth: 38, at: 'reimu' }, { char: 316, depth: 39, at: 'room' },
+];
+const VERANDA_AT: Record<'stage' | 'room' | 'reimu', Matrix> = {
+  stage: IDENTITY,
+  room: { a: 1, b: 0, c: 0, d: 1, tx: 4530, ty: 3613 },
+  reimu: { a: 0.8867340087890625, b: 0, c: 0, d: 0.8867340087890625, tx: 4527, ty: 4061 },
+};
 
 /** The bath (71 s): a turned panel with a dark gradient and a fog at its foot (path 23). Its corners come into the box:
  *  the gradient grows about the centre of the panel, the fog grows to the sides and down. */
@@ -341,6 +371,17 @@ export default defineMod({
       [555, define(extendDangoReimu(shape(555))).id],
     ]);
 
+    // the next shot under the wipe, below the line: a mask, then the parts at their depths scaled into the free gap
+    const at = (depth: number) => REVEAL.depth + depth / 100;
+    const below = define(solid([rect({ xmin: FULL.x, xmax: FULL.x + FULL.width, ymin: REVEAL.y, ymax: FULL.height + 400 })], [0, 0, 0, 255])).id;
+    const reveal: Instance[] = [
+      { ...object({ char: below, depth: at(0) }), clip: at(50) },
+      ...VERANDA.map((p) => ({
+        ...object({ char: p.char, depth: at(p.depth), matrix: VERANDA_AT[p.at] }), ...(p.clip === undefined ? {} : { clip: at(p.clip) }),
+      })),
+    ];
+    const strip = STRIP.map((p) => ({ ...p, parts: p.parts.map((o) => ({ ...object(o), clip: o.clip })) }));
+
     const closeupHills = object({ char: extraArt.get(HILLS)!, depth: 5 });
 
     const changes: { path: number[]; to: number | null; k: number; cx: number | null }[] = [];
@@ -374,6 +415,14 @@ export default defineMod({
     const counts = new Map<number, number>();
     return (tick, f) => {
       f.remove({ path: [FRAME] });
+      // first, so that the rules below also widen these objects
+      if (tick >= REVEAL.from && tick <= REVEAL.to) for (const o of reveal) f.add(o);
+      for (const p of strip) {
+        const middle = tick >= p.from && tick <= p.to ? f.at([STRIP_MIDDLE.depth]) : undefined;
+        if (middle?.char !== STRIP_MIDDLE.char) continue;
+        const matrix = { a: p.k, b: 0, c: 0, d: p.k, tx: middle.matrix.tx + p.dx, ty: p.y };
+        for (const o of p.parts) f.add({ ...o, matrix });
+      }
       f.swap(extraArt);
       if (tick >= CLOSEUP.from && tick <= CLOSEUP.to) {
         // the shot comes out of a darker picture: the hills take the colours of the shrine
