@@ -42,7 +42,7 @@ function sample(t: Samples, j: number): Rgba {
 }
 
 function same(t: Samples, m: Model) {
-  const got = new Uint8ClampedArray(m.data.length);
+  const got: Uint8ClampedArray = new Uint8ClampedArray(m.data.length);
   for (let j = 0; j < m.masks.length; j++) got.set(sample(t, j), j * 4);
   expect(got).toEqual(m.data);
 }
