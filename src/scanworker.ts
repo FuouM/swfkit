@@ -4,17 +4,19 @@
 import type { PathData } from './format/doc';
 import { scanFill, type ScanFill } from './scan';
 import type { FromWorker, ToWorker } from './scanpool';
-import { SpanRuns } from './spans';
+import { SpanRuns, type KeptRects } from './spans';
 import { Stroker } from './stroker';
 
 const paths = new Map<string, [PathData, PathData | undefined]>();
+/** The rectangles of the span run jobs. */
+const kept: KeptRects = new Map();
 /** A stroker for each SWF version. */
 const strokers = new Map<number, Stroker>();
 
 addEventListener('message', (e: MessageEvent<ToWorker>) => {
   const { forget, jobs, runs } = e.data;
   if (runs) {
-    const float = SpanRuns.unpack(runs.pack).float();
+    const float = SpanRuns.unpack(runs.pack, kept).float();
     postMessage({ key: runs.key, float } satisfies FromWorker, { transfer: [float.buffer] });
   }
   if (forget) for (const k of [...paths.keys()]) if (k.startsWith(forget)) paths.delete(k);
