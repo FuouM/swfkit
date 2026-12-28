@@ -117,6 +117,46 @@
     color: var(--sw-err);
   }
 
+  /* ---- the places of the surprises over the picture (surprises.ts): only the click areas take the pointer */
+  .swf-surprises {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+  .swf-hit {
+    fill: transparent;
+    pointer-events: all;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .swf-mark {
+    fill: none;
+    stroke: var(--swf-mark);
+    stroke-width: var(--swf-mark-w);
+    stroke-dasharray: 10 6;
+    vector-effect: non-scaling-stroke;
+    visibility: hidden;
+  }
+  .swf-surprises.is-lit:has(.swf-mark) {
+    filter: drop-shadow(0 0 var(--swf-mark-w) var(--swf-mark-rim));
+  }
+  .is-lit .swf-mark {
+    visibility: visible;
+    animation: swf-mark 1.2s linear infinite;
+  }
+  @keyframes swf-mark {
+    to {
+      stroke-dashoffset: -32;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .is-lit .swf-mark {
+      animation: none;
+    }
+  }
+
   .swf-info-box {
     flex: 0 0 auto;
     max-height: 30%;

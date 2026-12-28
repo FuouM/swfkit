@@ -5,6 +5,7 @@
 // late does no harm: the frame scans the fill itself.
 import type { Matrix, PathData } from './format/doc';
 import type { SwfGpuRenderer } from './gpu';
+import { ModPlayer } from './mod';
 import type { SwfPlayer } from './play';
 import { SamePicture } from './same';
 import type { ScanFill } from './scan';
@@ -258,6 +259,12 @@ export class ScanAhead {
   private runsFrom(tick: number) {
     this.nextRuns = tick;
     this.sameRuns.reset();
+  }
+
+  /** The edits of a mod changed (`ModPlayer.refresh`): plans the ticks ahead again. */
+  refresh() {
+    for (const p of [this.player, this.runsPlayer]) if (p instanceof ModPlayer) p.refresh();
+    this.reset();
   }
 
   /** Plans again from the next frame (a new renderer has an empty cache). */

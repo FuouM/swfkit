@@ -4,6 +4,10 @@
   :root {
     --swf-list-w: 320px;
     --swf-monitor-min-h: 160px;
+    /* the highlight of a surprise: it lies on the picture, so it is the same in all themes */
+    --swf-mark: #ffe14d;
+    --swf-mark-rim: #000;
+    --swf-mark-w: 3px;
   }
 
   /* The phone layout (data-layout="mobile", SoulWindow's layout switch): SoulWindow's density.css sets its HIG sizes.

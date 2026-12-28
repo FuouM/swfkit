@@ -271,6 +271,11 @@ export class ModPlayer extends SwfPlayer {
     return this.frame.root;
   }
 
+  /** The edits of a mod changed (a click on a surprise of the movie): the next `at` makes its display list again. */
+  refresh() {
+    this.last = -1;
+  }
+
   /** The part of `box` that tick `tick` shows (twips). */
   view(tick: number): Box {
     return this.views ? this.views(Math.max(0, Math.floor(tick))) : this.box;

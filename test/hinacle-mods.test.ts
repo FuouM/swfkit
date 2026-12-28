@@ -1,11 +1,14 @@
 // The mods of Miracle∞Hinacle on a small movie with the ids and depths that they name: the wreath of the 16:9 mod grows
 // one daisy a tick on its wide oval and keeps the daisies of its foot over the ribbons, the offering box leaves the
 // 16:9 box and not only the 4:3 picture, the lyric line keeps its place on the screen where the box changes, and the
-// English line takes the place of all glyphs of the line that is a row of texts, also without lyrics.
+// English line takes the place of all glyphs of the line that is a row of texts, also without lyrics. The surprises: a click
+// shows a clip from its tick on and not before it, the coins count, and the clicked daisies of the wreath dance.
 import { expect, test } from 'bun:test';
 import clean from '../mods/iosys_d4_hinacle/clean';
 import english from '../mods/iosys_d4_hinacle/english';
+import surprises from '../mods/iosys_d4_hinacle/surprises';
 import wide from '../mods/iosys_d4_hinacle/wide';
+import { click, isFound } from '../mods/surprise';
 import type { DocCharacter, Frame, PlaceOp, Shape, StaticText, SwfDoc } from '../src/format/doc';
 import { box } from '../src/geom';
 import { modPlayback, type Mod } from '../src/mod';
@@ -78,4 +81,69 @@ test('the English line takes the place of every glyph text, and goes without lyr
     expect(line.some((c) => [33, 34, 48].includes(c.char))).toBe(false);
   }
   expect(play(doc, [english, clean, wide]).at(0).children.has(588)).toBe(false);
+});
+
+const button = (id: number): DocCharacter => ({ kind: 'button', id, records: [{ states: ['hit'], char: 2, depth: 1, matrix: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 } }] }) as DocCharacter;
+const digits: DocCharacter = {
+  kind: 'font', id: 170, name: 't', em: 1000, bold: false, italic: false, codes: [...'0123456789'].map((c) => c.charCodeAt(0)),
+  glyphs: Array.from({ length: 10 }, () => [0, 0, 0, 1, 500, 0, 1, 500, -700, 1, 0, 0]), advances: Array(10).fill(550),
+};
+const sprite = (id: number, ...frames: PlaceOp[][]): DocCharacter => ({ kind: 'sprite', id, timeline: { frames: frames.map((ops) => ({ ops })) } });
+const stop = (frame: number) => ({ frame, method: '', actions: [{ call: 'stop' as const, target: '' }], opaque: false, code: [] });
+
+test('a click shows the UFO from its tick on, a seek before it does not, and the button is gone after it', () => {
+  const doc = movie(60, [place(6, 393)], [
+    digits, shape(2, 5000), shape(388, 1110), shape(390, 600), button(389),
+    sprite(393, [place(2, 388), place(3, 389)], [{ op: 'remove', depth: 3 } as never, place(3, 392)]),
+    sprite(392, [place(1, 390)], [place(1, 390, -200)], [place(1, 390, -400)]),
+  ]);
+  doc.scripts = { 393: [stop(0), stop(1)], 392: [stop(2)] };
+  const clicks = new Map<string, readonly number[]>(), p = play(doc, [wide, surprises.mod(clicks)]);
+  const inside = (tick: number) => p.at(tick).children.get(6)!.children.get(3)!;
+  const [target] = surprises.targets(doc, p.at(20));
+  expect(target).toMatchObject({ key: 'moon', hit: { box: { xmin: -5000, xmax: 5000 } } });
+  click(clicks, target!, 20);
+  expect(inside(20).char).toBe(389);
+  p.refresh();
+  expect([20, 21, 22, 40].map((t) => inside(t).children.get(1)?.matrix.tx)).toEqual([0, -200, -400, -400]);
+  expect(surprises.targets(doc, p.at(20))).toEqual([]);
+  expect(inside(19).char).toBe(389);
+  // a click on an earlier tick takes the place of the first one
+  click(clicks, target!, 10);
+  p.refresh();
+  expect(clicks.get('moon')).toEqual([10]);
+  expect(inside(19).children.get(1)!.matrix.tx).toBe(-400);
+});
+
+test('the offering box counts the coins up to the tick', () => {
+  const doc = movie(30, [place(40, 197)], [
+    digits, shape(164, 1700), sprite(166, [place(1, 164)]), shape(171, 100), sprite(197, [place(13, 166), place(108, 171)]),
+  ]);
+  const clicks = new Map<string, readonly number[]>(), p = play(doc, [surprises.mod(clicks)]);
+  const [target] = surprises.targets(doc, p.at(0));
+  for (let t = 1; t <= 12; t++) click(clicks, target!, t);
+  p.refresh();
+  const count = (tick: number) => [...p.at(tick).children.get(40)!.children.values()].filter((c) => c.depth >= 108).length;
+  // the empty text, one digit, two digits
+  expect([p.at(0).children.get(40)!.children.get(108)!.char, count(9), count(10)]).toEqual([171, 1, 2]);
+  expect(isFound(target!, surprises.targets(doc, p.at(12)))).toBe(true);
+});
+
+test('the wreath is found with its last daisy, in 4:3 and in 16:9', () => {
+  const doc = movie(4760, [place(485, 936, 6400, 960), place(487, 936, 9000, 1500)], [
+    digits, shape(930, 1091), shape(931, 500), sprite(933, [place(2, 930)], [place(3, 931)]), sprite(936, [place(1, 933)]),
+  ]);
+  doc.scripts = { 933: [stop(0), stop(1)] };
+  for (const [mods, n] of [[[], 2], [[wide], 20]] as const) {
+    const clicks = new Map<string, readonly number[]>(), p = play(doc, [...mods, surprises.mod(clicks)]);
+    const targets = surprises.targets(doc, p.at(4740));
+    expect(targets).toHaveLength(n);
+    targets.forEach((t, i) => {
+      click(clicks, t, 4740);
+      p.refresh();
+      expect(isFound(t, surprises.targets(doc, p.at(4740)))).toBe(i === n - 1);
+    });
+    // each daisy has the clip of its own click
+    expect([...p.at(4741).children.values()].filter((c) => c.char === 936 && c.children.get(1)!.children.has(3))).toHaveLength(n);
+  }
 });

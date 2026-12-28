@@ -1,7 +1,7 @@
 // The shape helpers of the 16:9 mod of chirumiru (mods/chirumiru/art.ts), on small shapes.
 import { expect, test } from 'bun:test';
-import { draw, moreStripes, redraw, zoomed } from '../mods/chirumiru/art';
-import { pathBox, rect, solid } from '../mods/kit';
+import { moreStripes, redraw, zoomed } from '../mods/chirumiru/art';
+import { draw, pathBox, rect, solid } from '../mods/kit';
 import type { Shape } from '../src/format/doc';
 
 const box = (xmin: number, xmax: number, ymin: number, ymax: number) => rect({ xmin, xmax, ymin, ymax });

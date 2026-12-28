@@ -140,6 +140,33 @@ An English text looks like a part of the movie when its letters have the charact
 
 Look at the English text and the Japanese text side by side at the size of the player. An edge does not shrink with the letters: make a long line two lines before the letters become small.
 
+## Surprises
+
+Some movies have hidden parts that a click shows. Their scripts are ActionScript, which swfkit does not run. A module `mods/<movie>/surprises.ts` describes them (`Surprises` in `mods/surprise.ts`), and `SURPRISES` in `mods/index.ts` lists it.
+
+- `list`: the surprises in the order of the movie, each with a title and the ticks on which a click counts.
+- `targets(doc, root)`: the places that take a click on a tick, found in its display list. `hit` is the click area. `mark` is the place of the highlight, when it is not the click area. `sound` is a sound character that the click plays.
+- `mod(clicks)`: the edits that show what the clicks did. It is the last mod of the playback. `clicks` has the ticks of the clicks on each target. The edit of a tick is a function of the tick and of `clicks`: a seek to a tick before a click shows the movie before that click. When `clicks` changes, call `refresh` of the `ModPlayer`.
+- `clip(doc, id, from)` plays a sprite by itself from frame `from`: use it for a clip that waits for a click on its first frame.
+
+The player has a Surprises menu when the open movie has surprises. It shows how many are found, and a choice goes to the start of a surprise. Highlight them draws a dashed line round the places of the surprises and puts marks on the seek bar. Reset takes the clicks back. A rendered video shows what the clicks did, but it does not have the sounds of the clicks.
+
+A click sound is the file `sounds/<id>.mp3` of the movie folder. `bun tools/pages/sounds.ts <file.swf> <movie folder> <sound id>` writes it. Then pack the folder again.
+
+### The surprises of iosys_d4_hinacle
+
+The note at the start of the movie says that it has hidden surprises. Its scripts count five:
+
+| Time | Click | What it shows |
+|---|---|---|
+| 0:13 to 0:18 | the offering box | a coin falls (a sound), and a number over the box counts the coins |
+| 0:43 to 0:47 | the picture (the moon) | a UFO comes out from behind the moon |
+| 1:46 to 1:49 | the picture (the daisy of Marisa) | the daisy dances and hums |
+| 2:01 to 2:10 | the picture (the hills) | Unzan rises behind the hills, and goes after 3 s |
+| 2:37 to 2:49 | each daisy of the wreath | the daisy hums, and dances after the arrow passes at 2:49 |
+
+The movie was a part of the game Mesopotamia 04. It sent messages to the game, and these show nothing in the movie: with all five found, the spell card "Next episode: Hina and the Mysterious Sign" at 3:14, and with the lyrics off at 3:02, the spell card "空桶" ("empty tub", a pun on karaoke). It also had places where the game could take good photos.
+
 ## The web player
 
 - The Mods menu in the menu bar shows Original and the mods of the open movie. Original turns all mods off. A check box turns one mod on or off. The mods apply in the order of the menu.
@@ -190,7 +217,9 @@ Look at the English text and the Japanese text side by side at the size of the p
 ## The mods of iosys_d4_hinacle
 
 - `english`: English shapes in place of the shapes of the lyric line, the credits, the small line of the logo and the signs. The credits have two drawings of each text, as in the movie, so their letters shake a little. The pen font has no "∞": the mod takes the one that the movie draws.
+- `hq`: the movie has two pieces of flat art as bitmaps: the zodiac behind Hina and the arrows that fly by. The mod draws them as vectors at the same place and size (`zodiac.ts`, `hq.ts`). The measures come from fits against the pixels of the bitmaps.
 - `clean`: no lyric line. The clip with the line and its bar goes. The credits and the signs stay.
+- `smooth`: no texture of paper. The texture is a bitmap over the whole picture, in the blend mode darken.
 - `wide`: 16:9. The movie shows a 4:3 picture in a grey frame line on white margins. The mod removes the frame line and the mask, and shows the height of the picture (683 x 384 px): the whole picture and 85 px more on each side. In the shots with the wreath of daisies (157..182 s), which lies on the margins, it shows the whole stage height (853 x 480 px). The box changes only where the movie cuts.
   - `ART` in `wide.ts` says how each background goes on, with the tools of `land.ts`: a ground gets longer (`spread`), hills and woods go on as in a mirror (`mirror`), a pattern repeats (`repeat`), a cut line goes on in its own direction (`onward`).
   - The wreath has 20 daisies on a wider oval, at the distance of the 16 of the movie. The zodiac has one more ring, the diamonds have one more column on each side, and the opening of the pink frames is wider. The nights with the moon have more stars at the sides (`NIGHTS`): copies of a star of the movie, which twinkle and move with it.

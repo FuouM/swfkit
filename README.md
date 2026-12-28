@@ -38,7 +38,7 @@ GitHub Pages on a private repository needs a paid GitHub plan. The Pages site is
 
 ## Mods
 
-A mod changes a movie while it plays, for example English texts in place of Japanese texts, or a 16:9 view of a 4:3 movie. The mods of a movie are TypeScript modules in `mods/<movie>/` (the list is `mods/index.ts`). The web player has a Mods menu: Original, and a check box for each mod of the open movie. The checked mods apply together, in the order of the list. `&mods=english,wide` in the URL turns mods on. Without mods the player draws as before.
+A mod changes a movie while it plays, for example English texts in place of Japanese texts, or a 16:9 view of a 4:3 movie. The mods of a movie are TypeScript modules in `mods/<movie>/` (the list is `mods/index.ts`). The web player has a Mods menu: Original, and a check box for each mod of the open movie. The checked mods apply together, in the order of the list. `&mods=english,wide` in the URL turns mods on. A movie with hidden parts that a click shows has a Surprises menu, which can highlight them ([docs/MODS.md](docs/MODS.md)). Without mods the player draws as before.
 
 - `src/mod.ts`: `defineMod`, `modPlayback` (a playback with mods), `ModFrame` (the copy-on-write edits of a tick: `edit`, `remove`, `swap`, `add`), `text` (a static text in a font of a mod).
 - `tools/fonts/font.ts`: converts a TrueType or OpenType font into a font of the document, so that the text of a mod draws as the text of the movie. `mods/fonts/round.ts` is Varela Round (SIL Open Font License 1.1, `mods/fonts/OFL.txt`) under the name "Swfkit Round". The display fonts of the lettering (`mods/letter.ts`) and their licenses are listed in `docs/MODS.md`.

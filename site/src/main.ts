@@ -10,7 +10,7 @@
 // the Mods menu, kept per movie). Keys (as pve's player): Space or K play/pause, Left/Right 5 s, J back 10 s,
 // Home/End, 0-9 a tenth of the movie, PageUp/PageDown the movie before/after, Up/Down volume, M mute, L loop, < and >
 // speed, F fullscreen, comma and period one frame back and on (they pause). Render video writes the movie to an MP4
-// file (render.ts): Esc cancels it.
+// file (render.ts): Esc cancels it. A movie with surprises (mods/surprise.ts) takes clicks on the picture (surprises.ts).
 // On a phone (data-layout="mobile", SoulWindow's layout switch) the page is one column. The taps, the fullscreen and the
 // settings sheet of the player are SoulWindow's (attachPlayer).
 import './style.css';
@@ -25,7 +25,8 @@ import { modPlayback, type ModPlayer } from '../../src/mod';
 import { clipPlayback, frameAt, type SwfPlayer } from '../../src/play';
 import { SamePicture } from '../../src/same';
 import { ScanAhead, ScanPool } from '../../src/scanpool';
-import { MODS } from '../../mods/index';
+import { MODS, SURPRISES } from '../../mods/index';
+import { click, isFound, type Surprises, type Target } from '../../mods/surprise';
 import { INDEX_FILE, type MovieEntry } from '../../tools/pages/movies';
 import { attachPlayer, formatTime, TRANSPORT_ICONS as ICON } from 'soulwindow/runtime';
 import { timeSeek } from 'soulwindow/vanilla';
@@ -33,6 +34,7 @@ import { SoundClock } from './clock';
 import { mountModsMenu } from './mods-menu';
 import { pickRenderFile, renderVideo } from './render';
 import { sw, themeMenu } from './soulwindow';
+import { mountSurprises } from './surprises';
 
 const BG: Rgba = [0, 0, 0, 255];
 /** Video frames decoded ahead of the shown one during playback. */
@@ -119,7 +121,7 @@ interface Open {
   movie: MovieEntry;
   doc: SwfDoc;
   player: SwfPlayer;
-  /** The player with the mods that are on; null: no mod is on (the player of the movie draws as it is). */
+  /** The player with the mods that are on and the surprises; null: there are none (the player of the movie draws as it is). */
   modded: ModPlayer | null;
   /** The ids of the mods that are on, in the order of the list. */
   mods: string[];
@@ -143,7 +145,11 @@ interface Open {
   audio: HTMLAudioElement | null;
   /** Video streams with a decode under way. */
   decoding: Set<number>;
+  secrets: Secrets | null;
 }
+
+/** The surprises of the open movie, the ticks of the clicks on them, and those that are found. */
+interface Secrets { def: Surprises; clicks: Map<string, readonly number[]>; found: Set<string> }
 
 let movies: MovieEntry[] = [];
 let shown: MovieEntry[] = [];
@@ -186,11 +192,29 @@ const modsMenu = mountModsMenu(el('menu-right', HTMLDivElement), async (ids) => 
   const o = open;
   if (!o) return;
   store.set(`mods.${o.movie.name}`, ids.join(','));
-  Object.assign(o, playbackOf(o.movie, o.doc, ids));
+  Object.assign(o, playbackOf(o.movie, o.doc, ids, o.secrets));
   if (o.modded) await loadModMedia(`${MOVIES}${encodeURIComponent(o.movie.name)}/`, o.modded.doc, o.media);
   showMods(o);
   attachRenderer(o);
   draw(time(), !playing);
+});
+const surprises = mountSurprises({
+  view: viewBox,
+  bar: el('menu-right', HTMLDivElement),
+  highlight: store.get('highlight') === 'on',
+  onHighlight: (on) => {
+    store.set('highlight', on ? 'on' : 'off');
+    showSecrets();
+  },
+  onClick: clickSurprise,
+  onSeek: (tick) => { if (open) setTime((tick - open.offset) / open.movie.fps); },
+  onForget: () => {
+    if (!open?.secrets) return;
+    open.secrets.clicks.clear();
+    open.secrets.found.clear();
+    showStatus('');
+    showClicks(open);
+  },
 });
 {
   const right = el('menu-right', HTMLDivElement);
@@ -240,6 +264,15 @@ function showStatus(msg: string, error = false) {
   status.hidden = !msg;
 }
 
+let noteTimer = 0;
+/** Shows `msg` for `ms`. */
+function notify(msg: string, ms: number) {
+  showStatus(msg);
+  clearTimeout(noteTimer);
+  // a later message stays
+  noteTimer = window.setTimeout(() => { if (status.textContent === msg) showStatus(''); }, ms);
+}
+
 function tags(m: MovieEntry): string {
   const t = [formatTime(m.play.frames / m.fps), `${m.fps} fps`, `${m.stage[0]}x${m.stage[1]}`];
   if (m.video) t.push('<span class="swf-tag-warn">video</span>');
@@ -274,7 +307,7 @@ function renderInfo(o: Open) {
     ['Sound', m.sound ? 'sound.webm (streams and event sounds, mixed)' : 'none'],
     ['Video', m.video ? 'embedded video' : 'none'],
     ['Not drawn', unsupported.length ? unsupported.join(', ') : 'nothing'],
-    ['Mods', o.modded ? o.modded.mods.map((d) => d.title).join(' + ') : `none${MODS[m.name]?.length ? ' (Original)' : ''}`],
+    ['Mods', o.mods.length ? (MODS[m.name] ?? []).filter((d) => o.mods.includes(d.id)).map((d) => d.title).join(' + ') : `none${MODS[m.name]?.length ? ' (Original)' : ''}`],
     ['About', 'swfkit draws each frame from the shapes, texts and bitmaps of the movie, as Adobe Flash Player draws them. No ActionScript runs and no Flash Player code is used'],
   ];
   info.innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('');
@@ -287,7 +320,9 @@ function close() {
   open.gpu?.dispose();
   open.ahead = null;
   for (const v of open.media.videos.values()) v.dispose();
+  surprises.show([], open.stage);
   open = null;
+  showSecrets();
 }
 
 /** The drawing buffer of a stage `sw` x `sh` px: [w, h, asked w, asked h]. The GPU renderer gets at most GPU_MAX a side. */
@@ -319,7 +354,7 @@ function attachRenderer(o: Open, render = false) {
     o.gpu = new SwfGpuRenderer(gl, o.player, o.media, w, h);
     o.gpu.warm();
     // its own players run half a second ahead (as the perf page)
-    o.ahead = new ScanAhead(() => playbackOf(o.movie, o.doc, o.mods).player, pool, Math.max(6, Math.round(o.movie.fps * 0.5)));
+    o.ahead = new ScanAhead(() => playbackOf(o.movie, o.doc, o.mods, o.secrets).player, pool, Math.max(6, Math.round(o.movie.fps * 0.5)));
   } else {
     c2d.width = w;
     c2d.height = h;
@@ -356,15 +391,15 @@ function applyAudio() {
 }
 
 /** The playback of movie `m` with the mods `ids` that it has (none: the movie's own player), with steady lines when
- *  their box is checked. A mod with the pen `exact` has them always. */
-function playbackOf(m: MovieEntry, doc: SwfDoc, ids: readonly string[]): Pick<Open, 'player' | 'modded' | 'mods' | 'offset' | 'stage'> {
+ *  their box is checked. A mod with the pen `exact` has them always. The surprises `secrets` come after the mods. */
+function playbackOf(m: MovieEntry, doc: SwfDoc, ids: readonly string[], secrets: Secrets | null): Pick<Open, 'player' | 'modded' | 'mods' | 'offset' | 'stage'> {
   const mods = (MODS[m.name] ?? []).filter((d) => ids.includes(d.id));
-  if (!mods.length) {
+  if (!mods.length && !secrets) {
     const pb = clipPlayback(doc);
     if (steadyLines.checked) pb.player.pen = 'exact';
     return { player: pb.player, modded: null, mods: [], offset: pb.offset, stage: doc.stage };
   }
-  const pb = modPlayback(doc, mods);
+  const pb = modPlayback(doc, secrets ? [...mods, secrets.def.mod(secrets.clicks)] : mods);
   if (steadyLines.checked) pb.player.pen = 'exact';
   return { player: pb.player, modded: pb.player, mods: mods.map((d) => d.id), offset: pb.offset, stage: pb.player.box };
 }
@@ -389,11 +424,13 @@ async function openMovie(m: MovieEntry, startAt = 0, ids?: string[]) {
     const url = `${MOVIES}${encodeURIComponent(m.name)}/`;
     const { doc, media } = await loadSwfMovie(url);
     if (seq !== loadSeq) { for (const v of media.videos.values()) v.dispose(); return; }
-    const pb = playbackOf(m, doc, ids ?? (store.get(`mods.${m.name}`) ?? '').split(',').filter(Boolean));
+    const def = SURPRISES[m.name];
+    const secrets: Secrets | null = def ? { def, clicks: new Map(), found: new Set() } : null;
+    const pb = playbackOf(m, doc, ids ?? (store.get(`mods.${m.name}`) ?? '').split(',').filter(Boolean), secrets);
     if (pb.modded) await loadModMedia(url, pb.modded.doc, media);
     const o: Open = {
       movie: m, doc, ...pb,
-      media, view: fitView(doc.stage, 1, 1), px: 0, w: 1, h: 1, gpu: null, ahead: null, same: new SamePicture(), ref: null, audio: null, decoding: new Set(),
+      media, view: fitView(doc.stage, 1, 1), px: 0, w: 1, h: 1, gpu: null, ahead: null, same: new SamePicture(), ref: null, audio: null, decoding: new Set(), secrets,
     };
     showMods(o);
     if (m.sound) {
@@ -405,6 +442,7 @@ async function openMovie(m: MovieEntry, startAt = 0, ids?: string[]) {
     applyAudio();
     renderList();
     seek.setSong(duration(), []);
+    showSecrets();
     timeTotal.textContent = formatTime(duration());
     showStatus('');
     clockT = 0;
@@ -549,10 +587,54 @@ function paint(o: Open, tick: number, always = true) {
     ctx2d.fillRect(0, 0, o.w, o.h);
     o.ref.draw(ctx2d, tick, view, px);
   }
+  showTargets(o, tick);
   scanAhead(o, tick);
   renderMs = renderMs * 0.9 + (performance.now() - t0) * 0.1;
   lastTick = tick;
   frameNow.textContent = `${tick - o.offset + 1} / ${o.movie.play.frames}`;
+}
+
+/** Shows the places of the surprises on `tick` (a render of the video has none). */
+function showTargets(o: Open, tick: number) {
+  const s = o.secrets;
+  if (!s) return;
+  const some = !rendering && s.def.list.some((x) => tick >= x.from && tick <= x.to);
+  surprises.show(some ? s.def.targets(o.player.doc, o.player.at(tick)) : [], o.modded ? o.modded.view(tick) : o.stage);
+}
+
+/** Shows the surprises of the open movie in the menu, and with the highlight on the seek bar (its steps are 0.1 s). */
+function showSecrets() {
+  const s = open?.secrets, fps = open?.movie.fps ?? 1, from = open?.offset ?? 0;
+  surprises.set(s?.def.list ?? null, fps, s?.found ?? new Set(), !!s?.clicks.size);
+  seek.setMarks(s && surprises.highlight ? s.def.list.map((x) => ({ value: Math.round(((x.from - from) / fps) * 10), title: x.title })) : []);
+}
+
+/** The clicks on the surprises changed: what was made ahead does not hold, and the frame on screen draws again. */
+function showClicks(o: Open) {
+  o.modded?.refresh();
+  o.gpu?.dropRunsAhead();
+  o.ahead?.refresh();
+  if (lastTick >= 0) paint(o, lastTick);
+  showSecrets();
+}
+
+/** A click on a surprise, on the tick on screen. */
+function clickSurprise(target: Target) {
+  const o = open, s = o?.secrets;
+  if (!o || !s) return;
+  click(s.clicks, target, lastTick);
+  if (target.sound !== undefined) {
+    const a = new Audio(`${MOVIES}${encodeURIComponent(o.movie.name)}/sounds/${target.sound}.mp3`);
+    a.volume = volume;
+    a.muted = muted;
+    a.play().catch((e: unknown) => showStatus(`Sound: ${String(e)}`, true));
+  }
+  showClicks(o);
+  if (s.found.has(target.surprise) || !isFound(target, s.def.targets(o.player.doc, o.player.at(lastTick)))) return;
+  s.found.add(target.surprise);
+  showSecrets();
+  const n = s.def.list.length, all = s.found.size === n;
+  notify(all ? s.def.reward : `Surprise ${s.found.size} of ${n}: ${s.def.list.find((x) => x.id === target.surprise)!.title}`, all ? 8000 : 2500);
 }
 
 function loop(now: number) {
@@ -635,7 +717,7 @@ steadyLines.addEventListener('change', () => {
   store.set('steadyLines', steadyLines.checked ? 'on' : 'off');
   steadyLines.blur();
   if (!open) return;
-  Object.assign(open, playbackOf(open.movie, open.doc, open.mods));
+  Object.assign(open, playbackOf(open.movie, open.doc, open.mods, open.secrets));
   attachRenderer(open);
   draw(time(), !playing);
 });
@@ -730,7 +812,7 @@ function copyFrame() {
   const png = Promise.withResolvers<Blob>();
   canvas.toBlob((b) => (b ? png.resolve(b) : png.reject(new Error('the canvas gave no image'))), 'image/png');
   navigator.clipboard.write([new ClipboardItem({ 'image/png': png.promise })]).then(
-    () => { showStatus('Frame copied'); window.setTimeout(() => showStatus(''), 1200); },
+    () => notify('Frame copied', 1200),
     (e: unknown) => showStatus(`Copy failed: ${e instanceof Error ? e.message : String(e)}`, true),
   );
 }

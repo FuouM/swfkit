@@ -477,6 +477,11 @@ export class SwfGpuRenderer {
     if (e) this.runsAhead.set(runsKey(tick, view, px), { tick, found: e.found });
     return e !== undefined;
   }
+  /** The edits of a mod changed: the span runs found for the ticks ahead do not hold. */
+  dropRunsAhead() {
+    this.runsAhead.clear();
+  }
+
   /** While `prepareRuns` walks: covered samples come from the cache only; `missing`: one was not there. */
   private probe = false;
   private missing = false;

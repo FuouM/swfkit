@@ -3,7 +3,7 @@
 // The new parts are drawn in the colours and pens of the movie, or taken from another shape of it (a ribbon).
 import type { DrawPath, FillStyle, LineStyle, PathData, Rgba, Shape, SwfDoc } from '../../src/format/doc';
 import { union } from '../../src/geom';
-import { mapPath, pathBox, shapeOf, subpaths, type Move } from '../kit';
+import { draw, mapPath, type Move, pathBox, shapeOf, subpaths } from '../kit';
 
 const WHO = 'chirumiru wide';
 
@@ -79,19 +79,6 @@ export function moreStripes(s: Shape, period: number, k: number): Shape {
     ...p, path: [-period, 0, period].flatMap((dx) => mapPath(p.path, whole((x, y) => [x + dx, y * k]))),
   }));
   return boxed({ ...s, paths });
-}
-
-/** A path from drawing commands in px: `M x y`, `L x y`, `Q cx cy x y`, `Z` (back to the start of the contour). */
-export function draw(d: string): PathData {
-  const out: PathData = [];
-  let start: readonly [number, number] = [0, 0];
-  for (const [, op, args] of d.matchAll(/([MLQZ])([^MLQZ]*)/g)) {
-    const n = args!.trim().split(/[\s,]+/).filter(Boolean).map((v) => Math.round(Number(v) * 20));
-    if (n.some(Number.isNaN) || n.length !== { M: 2, L: 2, Q: 4, Z: 0 }[op as 'M']) throw new Error(`${WHO}: bad drawing command ${op}${args}`);
-    if (op === 'M') start = [n[0]!, n[1]!];
-    out.push(...(op === 'Z' ? [1, ...start] : [op === 'M' ? 0 : op === 'L' ? 1 : 2, ...n]));
-  }
-  return out;
 }
 
 /** Reimu behind Marisa beside the spotlight (58.4 s, shape 416): the shape is the left part of her only, cut just

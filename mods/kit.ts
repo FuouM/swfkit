@@ -314,13 +314,27 @@ export function solid(paths: readonly PathData[], color: Rgba): Shape {
   return { kind: 'shape', id: 0, bounds, fills: [{ type: 'solid', color }], lines: [], paths: [{ kind: 'fill', style: 0, path: paths.flat() }] };
 }
 
-/** A circle of radius `r` around (`cx`, `cy`) (twips): 8 quadratic curves. */
-export function circle(cx: number, cy: number, r: number): PathData {
-  const out: PathData = [0, cx + r, cy];
-  const k = r / Math.cos(Math.PI / 8);
-  for (let i = 0; i < 8; i++) {
-    const a = ((i + 0.5) * Math.PI) / 4, b = ((i + 1) * Math.PI) / 4;
+/** A circle of radius `r` around (`cx`, `cy`) (twips): `n` quadratic curves. With 8 of them it is up to 0.3 % too large
+ *  between their ends, with 32 it is exact to a twip. */
+export function circle(cx: number, cy: number, r: number, n = 8): PathData {
+  const out: PathData = [0, Math.round(cx + r), Math.round(cy)];
+  const k = r / Math.cos(Math.PI / n);
+  for (let i = 0; i < n; i++) {
+    const a = ((i + 0.5) * 2 * Math.PI) / n, b = ((i + 1) * 2 * Math.PI) / n;
     out.push(2, Math.round(cx + k * Math.cos(a)), Math.round(cy + k * Math.sin(a)), Math.round(cx + r * Math.cos(b)), Math.round(cy + r * Math.sin(b)));
+  }
+  return out;
+}
+
+/** A path from drawing commands in px: `M x y`, `L x y`, `Q cx cy x y`, `Z` (back to the start of the contour). */
+export function draw(d: string): PathData {
+  const out: PathData = [];
+  let start: readonly [number, number] = [0, 0];
+  for (const [, op, args] of d.matchAll(/([MLQZ])([^MLQZ]*)/g)) {
+    const n = args!.trim().split(/[\s,]+/).filter(Boolean).map((v) => Math.round(Number(v) * 20));
+    if (n.some(Number.isNaN) || n.length !== { M: 2, L: 2, Q: 4, Z: 0 }[op as 'M']) throw new Error(`draw: bad drawing command ${op}${args}`);
+    if (op === 'M') start = [n[0]!, n[1]!];
+    out.push(...(op === 'Z' ? [1, ...start] : [op === 'M' ? 0 : op === 'L' ? 1 : 2, ...n]));
   }
   return out;
 }

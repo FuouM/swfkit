@@ -43,7 +43,7 @@ for (const folder of positionals) {
   names.add(name);
   const doc: SwfDoc = JSON.parse(readFileSync(file, 'utf8'));
   const files: Zippable = {};
-  for (const f of ['movie.json', 'bitmaps', 'video', ...(doc.sound ? [SOUND_FILE] : [])]) {
+  for (const f of ['movie.json', 'bitmaps', 'video', 'sounds', ...(doc.sound ? [SOUND_FILE] : [])]) {
     const p = path.join(dir, f);
     if (existsSync(p)) add(p, `${name}/${f}`, files);
   }
