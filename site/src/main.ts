@@ -71,6 +71,7 @@ const resSel = el('res', HTMLSelectElement);
 const speedSel = el('speed', HTMLSelectElement);
 const vol = el('vol', HTMLInputElement);
 const autoNext = el('auto-next', HTMLInputElement);
+const steadyLines = el('steady-lines', HTMLInputElement);
 const btnStart = el('btn-start', HTMLButtonElement);
 const btnPrev = el('btn-prev', HTMLButtonElement);
 const btnPlay = el('btn-play', HTMLButtonElement);
@@ -191,9 +192,9 @@ const modsMenu = mountModsMenu(el('menu-right', HTMLDivElement), async (ids) => 
 {
   const right = el('menu-right', HTMLDivElement);
   right.append(themeMenu(), menuFull);
-  // a phone has no room in the menu bar for Play next: there it is in the settings sheet of the player
-  const next = autoNext.closest('label')!, sheet = frameBox.querySelector('.daw-player-more')!;
-  const place = () => (sw.layout() === 'mobile' ? sheet.append(next) : right.prepend(next));
+  // a phone has no room in the menu bar for Steady lines and Play next: there they are in the settings sheet of the player
+  const boxes = [steadyLines, autoNext].map((b) => b.closest('label')!), sheet = frameBox.querySelector('.daw-player-more')!;
+  const place = () => (sw.layout() === 'mobile' ? sheet.append(...boxes) : right.prepend(...boxes));
   place();
   sw.subscribe(place);
 }
@@ -227,6 +228,7 @@ btnFrameFwd.innerHTML = ICON.frameFwd;
 rendererSel.value = store.get('renderer') ?? 'gpu';
 resSel.value = store.get('res') ?? '0';
 autoNext.checked = store.get('autoNext') === 'on';
+steadyLines.checked = store.get('steadyLines') !== 'off';
 speedSel.innerHTML = SPEEDS.map((s) => `<option value="${s}"${s === 1 ? ' selected' : ''}>${s}\u00d7</option>`).join('');
 
 function showStatus(msg: string, error = false) {
@@ -349,14 +351,17 @@ function applyAudio() {
   vol.hidden = !canVolume;
 }
 
-/** The playback of movie `m` with the mods `ids` that it has (none: the movie's own player). */
+/** The playback of movie `m` with the mods `ids` that it has (none: the movie's own player), with steady lines when
+ *  their box is checked. A mod with the pen `exact` has them always. */
 function playbackOf(m: MovieEntry, doc: SwfDoc, ids: readonly string[]): Pick<Open, 'player' | 'modded' | 'mods' | 'offset' | 'stage'> {
   const mods = (MODS[m.name] ?? []).filter((d) => ids.includes(d.id));
   if (!mods.length) {
     const pb = clipPlayback(doc);
+    if (steadyLines.checked) pb.player.pen = 'exact';
     return { player: pb.player, modded: null, mods: [], offset: pb.offset, stage: doc.stage };
   }
   const pb = modPlayback(doc, mods);
+  if (steadyLines.checked) pb.player.pen = 'exact';
   return { player: pb.player, modded: pb.player, mods: mods.map((d) => d.id), offset: pb.offset, stage: pb.player.box };
 }
 
@@ -617,6 +622,14 @@ for (const [sel, key] of [[rendererSel, 'renderer'], [resSel, 'res']] as const) 
     draw(time(), !playing);
   });
 }
+steadyLines.addEventListener('change', () => {
+  store.set('steadyLines', steadyLines.checked ? 'on' : 'off');
+  steadyLines.blur();
+  if (!open) return;
+  Object.assign(open, playbackOf(open.movie, open.doc, open.mods));
+  attachRenderer(open);
+  draw(time(), !playing);
+});
 autoNext.addEventListener('change', () => {
   store.set('autoNext', autoNext.checked ? 'on' : 'off');
   autoNext.blur();

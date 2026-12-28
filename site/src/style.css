@@ -155,8 +155,8 @@
     overflow-y: auto;
     overscroll-behavior-y: contain;
   }
-  /* Play next in the settings sheet: the words left, the box right, as the other rows */
-  [data-layout='mobile'] .daw-player-more label:has(#auto-next) {
+  /* Steady lines and Play next in the settings sheet: the words left, the box right, as the other rows */
+  [data-layout='mobile'] .daw-player-more label:has(#auto-next, #steady-lines) {
     flex-direction: row-reverse;
   }
   /* while the picture fills the screen, the page under it stays put */
