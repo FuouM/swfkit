@@ -177,6 +177,26 @@ The movie was a part of the game Mesopotamia 04. It sent messages to the game, a
 
 `site/sheet.html` draws a contact sheet with the GPU renderer: `sheet.html?m=<movie>&mods=<id,id>&ticks=0..3797/60&w=320`. `ticks` is a list (`10,20,30`) or a range with a step. Look at every shot of the movie with the mods on.
 
+A contact sheet misses what lasts one tick. `tools/wide/check.ts` looks at every tick of a `wide` mod:
+
+```sh
+bun tools/wide/check.ts iosys_d3_necromancer --sheets
+bun tools/wide/check.ts iosys_d3_necromancer --ticks 2540..2600 --rules pop,empty
+```
+
+It draws the movie with and without the mods in a headless Chrome (no GPU needed; set `CHROME` to its path when it is not on the PATH), compares the sides with the old picture, and lists places to look at, with the objects that came, went or end there. `--sheets` writes a picture of each place: the ticks before, at and after it, the movie above and the mod below. `--cached` uses the frames of the last run again. The movie must be in `site/public/movies/`. All output is in `out/wide/<movie>/`. A movie of 100 s takes about 3 minutes on 4 cores and 1 GB of disk.
+
+| Rule | What it finds | The usual cause |
+|---|---|---|
+| `pop` | the side changes and the picture beside it does not | an object starts or ends just outside the 4:3 stage, inside the wide picture: start it further out |
+| `flash` | the side is another picture for one tick | a loop that starts again inside the wide picture |
+| `empty` | the art ends in a straight cut, with black or the stage colour beyond | a background that ends near the stage: make it longer |
+| `seam` | a long straight edge in the side or at the edge of the old picture | the same, or two parts that do not meet |
+| `still` | the picture moves and the side does not | a ground that was scaled to the box and lost its zoom |
+| `changed` | the mod changes the old picture itself | an edit that hits more than the sides |
+
+These are places to look at, not errors: a door post is a seam, and a figure that runs out of the picture is a pop. Look at the sheets.
+
 ## The 16:9 mod of lroom_overdrive
 
 `wide` shows the whole stage height and widens the 4:3 stage to 16:9 (640 x 360 px). The comments of `mods/lroom_overdrive/wide.ts` say how each background, row and figure reaches the sides.
