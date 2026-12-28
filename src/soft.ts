@@ -1,13 +1,15 @@
 // The CPU raster of the Canvas2D renderer (draw.ts). It follows the byte rules of the GPU renderer (gpu.ts and the
 // shaders of glsl.ts) on buffers of premultiplied bytes, so the two renderers draw the same px:
 // - A buffer holds the sample grid of Flash Player: SS x SS samples a device px, as a target of the GPU renderer. A
-//   fill or a line covers the samples that scan.ts finds (rectangles of samples). Each sample also holds the count of
-//   the open masks that cover it (the stencil count of gpu.ts). A paint draws only where that count is the level of
-//   the open masks.
+//   fill or a line covers the samples that scan.ts finds (rectangles of samples). A paint draws only the samples that
+//   all open masks cover (the stencil count of gpu.ts).
 // - A paint takes one colour for each device px (a solid colour, a gradient ramp index, a bitmap texel, a text px) and
 //   blends it over each covered sample in bytes: s + ((d * (256 - s.a)) >> 8), as Flash Player blends.
 // - A px of the frame is the mean of its samples in bytes, rounded down.
 // - A group composites its buffer onto the buffer below with its colour transform and blend mode, in bytes.
+// Most px of a frame have one colour in all their samples: only the px on the edges of shapes do not. So a buffer holds
+// one colour a px, and the samples of a px only where they differ (`Samples`). A fill then works on whole px inside its
+// edges, with the same result as sample by sample.
 // docs/RENDERING.md has the rules.
 import type { ColorTransform, Filter } from './format/doc';
 import { boxBlur, blurWidth, shadowPlanes } from './filter';
@@ -18,18 +20,48 @@ import { RCPPS } from './rcpps';
 /** The blend mode codes of FRAG_COMP (glsl.ts `BLEND_MODE`): 0 normal (a layer), 8 add, the others read the target. */
 const ADD = 8, SUBTRACT = 9, INVERT = 10, OVERLAY = 6;
 
-/** A buffer of samples: premultiplied RGBA bytes and a mask count for each sample, over a box of whole device px
- *  of the frame. The arrays grow and are never made again for a smaller box. */
+// A colour is 4 premultiplied bytes in one 32-bit integer: r in the low byte, then g, b and a. This is the order of the
+// bytes of an ImageData on every machine that runs a browser (little-endian).
+// The samples of a px are the bits of a 16-bit number: bit j * SS + i is sample i across, j down.
+
+/** Samples a px, and the bits of all of them. */
+const N = SS * SS, ALL = 0xffff;
+/** The bits of the samples i0 to i1 - 1 of a row, and the bit of the first sample of the rows j0 to j1 - 1, by the two
+ *  bounds (i0 * 8 + i1). */
+const ACROSS = new Int32Array(64), DOWN = new Int32Array(64);
+for (let a = 0; a <= SS; a++) for (let b = a; b <= SS; b++) {
+  for (let k = a; k < b; k++) { ACROSS[a * 8 + b]! |= 1 << k; DOWN[a * 8 + b]! |= 1 << (k * SS); }
+}
+
+const pack = (r: number, g: number, b: number, a: number) => r | (g << 8) | (b << 16) | (a << 24);
+
+/** Colour `c` over `d` in bytes: c + ((d * keep) >> 8), `keep` 256 - alpha of `c`. Two channels at a time: no channel
+ *  of `c` is over its alpha, so no sum is over 255. */
+function over(c: number, d: number, keep: number): number {
+  return (c + (((Math.imul(d & 0xff00ff, keep) >>> 8) & 0xff00ff) | (Math.imul((d >>> 8) & 0xff00ff, keep) & 0xff00ff00))) | 0;
+}
+
+/** A buffer of samples: premultiplied RGBA bytes for each sample, over a box of whole device px of the frame. A px whose
+ *  samples have one colour holds it in `px`. Any other px has a block of SS x SS colours in `pool`. The arrays grow and
+ *  are never made again for a smaller box. */
 export class Samples {
   /** The box in device px of the frame: left, top, width, height. */
   x = 0;
   y = 0;
   w = 0;
   h = 0;
-  /** Samples a row: w * SS. */
-  stride = 0;
-  data = new Uint8ClampedArray(0);
-  masks = new Uint8Array(0);
+  /** The colour of each px without a block. */
+  px = new Int32Array(0);
+  /** The block of each px: its samples are `pool[block * N]` and on. 0: no block. */
+  blocks = new Int32Array(0);
+  pool = new Int32Array(0);
+  /** The first block that no px had yet, and the list of the blocks that came back (each holds the next one). */
+  private top = 1;
+  private free = 0;
+  /** The samples that the paint in hand covers (`mark`). All 0 between two paints. */
+  bits = new Uint16Array(0);
+  /** The samples that all open masks cover, by the count of the open masks (from 1). */
+  masks: Uint16Array[] = [];
   /** Draws change only the samples in this box (frame samples, x0 y0 inclusive, x1 y1 exclusive). */
   cx0 = 0;
   cy0 = 0;
@@ -42,15 +74,17 @@ export class Samples {
     this.y = y;
     this.w = Math.max(0, w);
     this.h = Math.max(0, h);
-    this.stride = this.w * SS;
-    const n = this.stride * this.h * SS;
-    if (this.masks.length < n) {
-      this.data = new Uint8ClampedArray(n * 4);
-      this.masks = new Uint8Array(n);
+    const n = this.w * this.h;
+    if (this.px.length < n) {
+      this.px = new Int32Array(n);
+      this.blocks = new Int32Array(n);
+      this.bits = new Uint16Array(n);
     } else {
-      this.data.fill(0, 0, n * 4);
-      this.masks.fill(0, 0, n);
+      this.px.fill(0, 0, n);
+      this.blocks.fill(0, 0, n);
     }
+    this.top = 1;
+    this.free = 0;
     this.clip(-Infinity, -Infinity, Infinity, Infinity);
   }
 
@@ -62,82 +96,133 @@ export class Samples {
     this.cy1 = Math.min(y1, (this.y + this.h) * SS);
   }
 
-  /** Clears the samples of box x0..x1, y0..y1 (frame samples) inside the buffer: no colour, no masks. */
+  /** Clears the px of box x0..x1, y0..y1 (frame samples, whole px) inside the buffer: no colour. */
   clear(x0: number, y0: number, x1: number, y1: number) {
-    x0 = Math.max(x0, this.x * SS); y0 = Math.max(y0, this.y * SS);
-    x1 = Math.min(x1, (this.x + this.w) * SS); y1 = Math.min(y1, (this.y + this.h) * SS);
-    if (x1 <= x0 || y1 <= y0) return;
-    for (let y = y0; y < y1; y++) {
-      const j = this.index(x0, y);
-      this.data.fill(0, j * 4, (j + x1 - x0) * 4);
-      this.masks.fill(0, j, j + x1 - x0);
-    }
+    const X0 = Math.max(x0 / SS - this.x, 0), Y0 = Math.max(y0 / SS - this.y, 0);
+    const X1 = Math.min(x1 / SS - this.x, this.w), Y1 = Math.min(y1 / SS - this.y, this.h);
+    for (let Y = Y0; Y < Y1; Y++) for (let p = Y * this.w + X0, e = Y * this.w + X1; p < e; p++) this.flat(p, 0);
   }
 
-  /** The index of frame sample (sx, sy) in the buffer. */
-  index(sx: number, sy: number): number {
-    return (sy - this.y * SS) * this.stride + (sx - this.x * SS);
+  /** Gives px `p` colour `c` in all its samples. */
+  flat(p: number, c: number) {
+    const b = this.blocks[p]!;
+    if (b) {
+      this.pool[b * N] = this.free;
+      this.free = b;
+      this.blocks[p] = 0;
+    }
+    this.px[p] = c;
+  }
+
+  /** The index in `pool` of the samples of px `p`. A px without a block gets one, with its colour in all samples.
+   *  `pool` can be a new array after this. */
+  split(p: number): number {
+    let b = this.blocks[p]!;
+    if (b) return b * N;
+    b = this.free;
+    if (b) this.free = this.pool[b * N]!;
+    else {
+      b = this.top++;
+      if (this.top * N > this.pool.length) {
+        const t = new Int32Array(Math.max(this.pool.length * 2, 4096 * N));
+        t.set(this.pool);
+        this.pool = t;
+      }
+    }
+    this.blocks[p] = b;
+    const c = this.px[p]!, pool = this.pool, o = b * N;
+    for (let k = o; k < o + N; k++) pool[k] = c;
+    return o;
   }
 
   /** Puts straight RGBA px (`rgba`, the px of the box, as `getImageData` gives them) into every sample of their px,
    *  premultiplied. */
   load(rgba: Uint8ClampedArray) {
-    const d = this.data;
-    for (let Y = 0; Y < this.h; Y++) for (let X = 0; X < this.w; X++) {
-      const o = (Y * this.w + X) * 4, a = rgba[o + 3]!;
-      const r = Math.round((rgba[o]! * a) / 255), g = Math.round((rgba[o + 1]! * a) / 255), b = Math.round((rgba[o + 2]! * a) / 255);
-      for (let j = 0; j < SS; j++) {
-        let k = ((Y * SS + j) * this.stride + X * SS) * 4;
-        for (let i = 0; i < SS; i++, k += 4) { d[k] = r; d[k + 1] = g; d[k + 2] = b; d[k + 3] = a; }
-      }
+    const n = this.w * this.h, src = new Int32Array(rgba.buffer, rgba.byteOffset, n), px = this.px;
+    for (let p = 0; p < n; p++) {
+      const v = src[p]!, a = v >>> 24;
+      px[p] = a === 255 ? v : a === 0 ? 0 : pack(Math.round(((v & 255) * a) / 255), Math.round((((v >> 8) & 255) * a) / 255), Math.round((((v >> 16) & 255) * a) / 255), a);
     }
+    this.blocks.fill(0, 0, n);
+    this.top = 1;
+    this.free = 0;
   }
 
-  /** The mean of the samples of px (X, Y) of the buffer box (0-based) in bytes, rounded down (premultiplied), into
-   *  `out` at `o`. */
-  mean(X: number, Y: number, out: Uint8ClampedArray | Uint8Array, o: number) {
-    const d = this.data;
-    let r = 0, g = 0, b = 0, a = 0;
-    for (let j = 0; j < SS; j++) {
-      let k = ((Y * SS + j) * this.stride + X * SS) * 4;
-      for (let i = 0; i < SS; i++, k += 4) { r += d[k]!; g += d[k + 1]!; b += d[k + 2]!; a += d[k + 3]!; }
+  /** The mean of the samples of px `p` in bytes, rounded down (premultiplied). */
+  mean(p: number): number {
+    const b = this.blocks[p]!;
+    if (!b) return this.px[p]!;
+    const pool = this.pool, o = b * N;
+    let rb = 0, ga = 0;
+    for (let k = o; k < o + N; k++) {
+      const s = pool[k]!;
+      rb += s & 0xff00ff;
+      ga += (s >>> 8) & 0xff00ff;
     }
-    const n = SS * SS;
-    out[o] = Math.floor(r / n); out[o + 1] = Math.floor(g / n); out[o + 2] = Math.floor(b / n); out[o + 3] = Math.floor(a / n);
+    return ((rb >>> 4) & 0xff00ff) | (((ga >>> 4) & 0xff00ff) << 8);
   }
 
-  /** Writes the premultiplied px `px` (the px of the box, 4 bytes each) into every sample of their px. */
-  spread(px: Uint8ClampedArray | Uint8Array) {
-    const d = this.data;
-    for (let Y = 0; Y < this.h; Y++) for (let X = 0; X < this.w; X++) {
-      const o = (Y * this.w + X) * 4;
-      for (let j = 0; j < SS; j++) {
-        let k = ((Y * SS + j) * this.stride + X * SS) * 4;
-        for (let i = 0; i < SS; i++, k += 4) { d[k] = px[o]!; d[k + 1] = px[o + 1]!; d[k + 2] = px[o + 2]!; d[k + 3] = px[o + 3]!; }
-      }
-    }
+  /** Gives every sample of each px the premultiplied colour of the planes `p` (r, g, b, a; the px of the box). */
+  spread(p: Uint8Array[]) {
+    const [r, g, b, a] = p as [Uint8Array, Uint8Array, Uint8Array, Uint8Array], px = this.px, n = this.w * this.h;
+    for (let i = 0; i < n; i++) px[i] = pack(r[i]!, g[i]!, b[i]!, a[i]!);
+    this.blocks.fill(0, 0, n);
+    this.top = 1;
+    this.free = 0;
   }
 
   /** The px of the box as straight RGBA bytes for `putImageData`: the mean of the samples, alpha divided out. */
   straight(out: Uint8ClampedArray) {
-    for (let Y = 0; Y < this.h; Y++) for (let X = 0; X < this.w; X++) {
-      const o = (Y * this.w + X) * 4;
-      this.mean(X, Y, out, o);
-      const a = out[o + 3]!;
-      for (let c = 0; c < 3; c++) out[o + c] = a ? Math.min(255, Math.round((out[o + c]! * 255) / a)) : 0;
+    const n = this.w * this.h, dst = new Int32Array(out.buffer, out.byteOffset, n);
+    for (let p = 0; p < n; p++) {
+      const v = this.mean(p), a = v >>> 24;
+      dst[p] = a === 255 ? v : a === 0 ? 0 : pack(
+        Math.min(255, Math.round(((v & 255) * 255) / a)), Math.min(255, Math.round((((v >> 8) & 255) * 255) / a)),
+        Math.min(255, Math.round((((v >> 16) & 255) * 255) / a)), a,
+      );
     }
   }
 }
 
-/** The box of rectangle `i` of `rects` (scan.ts: x0, y0, x1, y1) moved by `tx`, `ty` and cut to the clip of `t`, into
- *  `R`; false when it is empty. */
-const R = new Int32Array(4);
-function rect(t: Samples, rects: Float32Array, i: number, tx: number, ty: number): boolean {
-  R[0] = Math.max(rects[i]! + tx, t.cx0);
-  R[1] = Math.max(rects[i + 1]! + ty, t.cy0);
-  R[2] = Math.min(rects[i + 2]! + tx, t.cx1);
-  R[3] = Math.min(rects[i + 3]! + ty, t.cy1);
-  return R[0] < R[2] && R[1] < R[3];
+/** The px rows that the last `mark` touched (y0 inclusive, y1 exclusive), and the px of each row (first inclusive, last
+ *  exclusive). */
+let markY0 = 0, markY1 = 0;
+let firsts = new Int32Array(0), lasts = new Int32Array(0);
+
+/** Marks the samples of the rectangles `rects` (scan.ts: x0, y0, x1, y1) moved by `tx`, `ty` and cut to the clip of `t`
+ *  in `bits`, a plane of `t` with one 16-bit number a px. Sets the rows and the px of them that hold the marks. */
+function mark(t: Samples, bits: Uint16Array, rects: Float32Array, tx: number, ty: number) {
+  const h = t.h, w = t.w;
+  if (firsts.length < h) { firsts = new Int32Array(h); lasts = new Int32Array(h); }
+  const first = firsts, last = lasts, ox = t.x * SS, oy = t.y * SS;
+  const cx0 = t.cx0 - ox, cy0 = t.cy0 - oy, cx1 = t.cx1 - ox, cy1 = t.cy1 - oy;
+  tx -= ox;
+  ty -= oy;
+  let Y0 = h, Y1 = 0;
+  for (let i = 0; i < rects.length; i += 4) {
+    const x0 = Math.max(rects[i]! + tx, cx0) | 0, y0 = Math.max(rects[i + 1]! + ty, cy0) | 0;
+    const x1 = Math.min(rects[i + 2]! + tx, cx1) | 0, y1 = Math.min(rects[i + 3]! + ty, cy1) | 0;
+    if (x0 >= x1 || y0 >= y1) continue;
+    const r0 = y0 >> 2, r1 = (y1 - 1) >> 2, a = x0 >> 2, b = (x1 - 1) >> 2;
+    // rows of px that no rectangle touched yet
+    if (Y0 >= Y1) { Y0 = r0; Y1 = r0; }
+    while (Y0 > r0) { Y0--; first[Y0] = w; last[Y0] = 0; }
+    while (Y1 <= r1) { first[Y1] = w; last[Y1] = 0; Y1++; }
+    const left = ACROSS[(x0 & 3) * 8 + (a === b ? ((x1 - 1) & 3) + 1 : SS)]!, right = ACROSS[((x1 - 1) & 3) + 1]!;
+    for (let Y = r0; Y <= r1; Y++) {
+      const down = DOWN[(Y === r0 ? y0 & 3 : 0) * 8 + (Y === r1 ? ((y1 - 1) & 3) + 1 : SS)]!, o = Y * w;
+      if (a < first[Y]!) first[Y] = a;
+      if (b >= last[Y]!) last[Y] = b + 1;
+      bits[o + a]! |= left * down;
+      if (a === b) continue;
+      bits[o + b]! |= right * down;
+      const m = 15 * down;
+      if (m === ALL && b - a > 16) bits.fill(ALL, o + a + 1, o + b);
+      else for (let p = o + a + 1; p < o + b; p++) bits[p]! |= m;
+    }
+  }
+  markY0 = Y0;
+  markY1 = Y1;
 }
 
 /** A paint: the colour of each device px of the frame. */
@@ -146,69 +231,94 @@ export abstract class Paint {
   readonly c = new Int32Array(4);
   /** Text only: the density of each channel of the px (saffron.ts), else null. */
   density: Int32Array | null = null;
+  /** One colour for all px: `at` does nothing. */
+  readonly solid: boolean = false;
   /** Sets `c` (and `density`) to the colour of device px (X, Y) of the frame. */
   abstract at(X: number, Y: number): void;
 }
 
-/** Paints the samples of the rectangles `rects` (moved by `tx`, `ty`) whose mask count is `level`, as a cover of the
- *  GPU renderer: `s` over the sample in bytes (s + ((d * (256 - s.a)) >> 8)), or a text px as `textByte` of
+/** A text px: colour `c` over `d` with the density `k` of each channel, as `textByte` of saffron.ts blends it. */
+function textOver(c: Int32Array, k: Int32Array, d: number): number {
+  let out = 0;
+  for (let n = 0; n < 4; n++) {
+    const v = (d >>> (n * 8)) & 255;
+    out |= clamp(v + (((c[n]! - ((v * c[3]!) >> 8)) * k[n]!) >> 8), 0, 255) << (n * 8);
+  }
+  return out;
+}
+
+/** Paints the samples of the rectangles `rects` (moved by `tx`, `ty`) that the `level` open masks cover, as a cover of
+ *  the GPU renderer: `s` over the sample in bytes (s + ((d * (256 - s.a)) >> 8)), or a text px as `textByte` of
  *  saffron.ts blends it with the density of each channel. */
 export function cover(t: Samples, rects: Float32Array, tx: number, ty: number, level: number, p: Paint) {
-  const d = t.data, mk = t.masks, c = p.c;
-  for (let i = 0; i < rects.length; i += 4) {
-    if (!rect(t, rects, i, tx, ty)) continue;
-    const x0 = R[0]!, y0 = R[1]!, x1 = R[2]!, y1 = R[3]!;
-    for (let y = y0; y < y1; y++) {
-      const Y = Math.floor(y / SS);
-      let last = NaN, j = t.index(x0, y);
-      for (let x = x0; x < x1; x++, j++) {
-        if (mk[j] !== level) continue;
-        const X = Math.floor(x / SS);
-        if (X !== last) { p.at(X, Y); last = X; }
-        const k = p.density, o = j * 4;
-        if (k) {
-          for (let n = 0; n < 4; n++) d[o + n] = d[o + n]! + (((c[n]! - ((d[o + n]! * c[3]!) >> 8)) * k[n]!) >> 8);
-        } else {
-          const keep = 256 - c[3]!;
-          d[o] = c[0]! + ((d[o]! * keep) >> 8);
-          d[o + 1] = c[1]! + ((d[o + 1]! * keep) >> 8);
-          d[o + 2] = c[2]! + ((d[o + 2]! * keep) >> 8);
-          d[o + 3] = c[3]! + ((d[o + 3]! * keep) >> 8);
+  mark(t, t.bits, rects, tx, ty);
+  const { bits, px, blocks, w } = t, mask = level ? t.masks[level]! : null, c = p.c, k = p.density, solid = p.solid;
+  let color = 0, keep = 0;
+  if (solid) {
+    p.at(0, 0);
+    color = pack(c[0]!, c[1]!, c[2]!, c[3]!);
+    keep = 256 - c[3]!;
+  }
+  for (let Y = markY0; Y < markY1; Y++) {
+    const o = Y * w;
+    for (let q = o + firsts[Y]!, e = o + lasts[Y]!; q < e; q++) {
+      let m = bits[q]!;
+      if (m === 0) continue;
+      bits[q] = 0;
+      if (mask !== null && (m &= mask[q]!) === 0) continue;
+      if (!solid) {
+        p.at(t.x + q - o, t.y + Y);
+        color = pack(c[0]!, c[1]!, c[2]!, c[3]!);
+        keep = 256 - c[3]!;
+        if (k !== null) {
+          if (m === ALL && blocks[q] === 0) { px[q] = textOver(c, k, px[q]!); continue; }
+          const s = t.split(q), pool = t.pool;
+          for (; m; m &= m - 1) { const j = s + 31 - Math.clz32(m & -m); pool[j] = textOver(c, k, pool[j]!); }
+          continue;
         }
+      }
+      if (color === 0) continue;
+      if (blocks[q] === 0) {
+        const d = px[q]!, v = keep === 1 ? color : over(color, d, keep);
+        if (m === ALL) { px[q] = v; continue; }
+        if (v === d) continue;
+        const s = t.split(q), pool = t.pool;
+        for (; m; m &= m - 1) pool[s + 31 - Math.clz32(m & -m)] = v;
+      } else if (keep === 1) {
+        if (m === ALL) { t.flat(q, color); continue; }
+        const s = blocks[q]! * N, pool = t.pool;
+        for (; m; m &= m - 1) pool[s + 31 - Math.clz32(m & -m)] = color;
+      } else {
+        const s = blocks[q]! * N, pool = t.pool;
+        for (; m; m &= m - 1) { const j = s + 31 - Math.clz32(m & -m); pool[j] = over(color, pool[j]!, keep); }
       }
     }
   }
 }
 
-/** Opens a mask with one of its fills: each sample of the rectangles at count `n` goes to `n` + 1. The fills of a
- *  mask thus add up as a union. */
-export function maskUp(t: Samples, rects: Float32Array, tx: number, ty: number, n: number) {
-  const mk = t.masks;
-  for (let i = 0; i < rects.length; i += 4) {
-    if (!rect(t, rects, i, tx, ty)) continue;
-    for (let y = R[1]!; y < R[3]!; y++) {
-      for (let x = R[0]!, j = t.index(x, y); x < R[2]!; x++, j++) if (mk[j] === n) mk[j] = n + 1;
-    }
-  }
+/** Starts mask `n` (from 1) of `t`: it covers no sample yet. */
+export function maskOpen(t: Samples, n: number) {
+  const size = t.w * t.h;
+  if ((t.masks[n]?.length ?? 0) < size) t.masks[n] = new Uint16Array(size);
+  else t.masks[n]!.fill(0, 0, size);
 }
 
-/** Closes the innermost mask (`level` open): each sample at that count goes one down. */
-export function maskDown(t: Samples, level: number) {
-  const mk = t.masks, n = t.stride * t.h * SS;
-  for (let j = 0; j < n; j++) if (mk[j] === level) mk[j] = level - 1;
+/** Adds one of its fills to mask `n`: the fills of a mask add up as a union. */
+export function maskAdd(t: Samples, rects: Float32Array, tx: number, ty: number, n: number) {
+  mark(t, t.masks[n]!, rects, tx, ty);
 }
 
-/** Fills the samples whose centre is inside box x0..x1, y0..y1 (frame samples, not whole) with the premultiplied
- *  colour `c`, over them in bytes, with no mask: the stage colour. */
-export function fillBox(t: Samples, x0: number, y0: number, x1: number, y1: number, c: Int32Array) {
-  const X0 = Math.max(Math.ceil(x0 - 0.5), t.cx0), Y0 = Math.max(Math.ceil(y0 - 0.5), t.cy0);
-  const X1 = Math.min(Math.ceil(x1 - 0.5), t.cx1), Y1 = Math.min(Math.ceil(y1 - 0.5), t.cy1);
-  const d = t.data, keep = 256 - c[3]!;
-  for (let y = Y0; y < Y1; y++) {
-    for (let x = X0, o = t.index(x, y) * 4; x < X1; x++, o += 4) {
-      for (let n = 0; n < 4; n++) d[o + n] = c[n]! + ((d[o + n]! * keep) >> 8);
-    }
-  }
+/** Ends mask `n`: it covers only samples that the masks around it cover too. */
+export function maskEnd(t: Samples, n: number) {
+  if (n < 2) return;
+  const m = t.masks[n]!, outer = t.masks[n - 1]!, size = t.w * t.h;
+  for (let p = 0; p < size; p++) m[p]! &= outer[p]!;
+}
+
+/** Fills the samples whose centre is inside box x0..x1, y0..y1 (frame samples, not whole) with paint `p`, over them in
+ *  bytes, with no mask: the stage colour. */
+export function fillBox(t: Samples, x0: number, y0: number, x1: number, y1: number, p: Paint) {
+  cover(t, Float32Array.of(Math.ceil(x0 - 0.5), Math.ceil(y0 - 0.5), Math.ceil(x1 - 0.5), Math.ceil(y1 - 0.5)), 0, 0, 0, p);
 }
 
 // ------------------------------------------------------------ colour transforms
@@ -274,6 +384,7 @@ function cxOpaque(q: Int32Array, t: CxBytes) {
 
 /** One colour (premultiplied bytes, `solidColor` of gradient.ts). */
 export class SolidPaint extends Paint {
+  override readonly solid = true;
   set(r: number, g: number, b: number, a: number): this {
     this.c[0] = r; this.c[1] = g; this.c[2] = b; this.c[3] = a;
     return this;
@@ -515,51 +626,112 @@ function blendOf(mode: number, b: number, s: number): number {
   return y < 0.5 ? x * 2 * y : x + (2 * y - 1) - x * (2 * y - 1);
 }
 
+/** Colour `s` of a group onto `d` in bytes, as FRAG_COMP does it: `mode` is a code of `BLEND_MODE` (glsl.ts). */
+function blendPx(mode: number, s: number, d: number): number {
+  const sa = s >>> 24, da = d >>> 24;
+  let out = 0;
+  if (mode === ADD) {
+    for (let n = 0; n < 32; n += 8) out |= Math.min(255, ((s >>> n) & 255) + ((d >>> n) & 255)) << n;
+    return out;
+  }
+  if (mode === 0) {
+    // an inner glow can give a channel 1 over its alpha, so each sum has its limit
+    const keep = 256 - sa;
+    for (let n = 0; n < 32; n += 8) out |= Math.min(255, ((s >>> n) & 255) + ((((d >>> n) & 255) * keep) >> 8)) << n;
+    return out;
+  }
+  if (da === 255) {
+    for (let n = 0; n < 24; n += 8) out |= flashBlend(mode, (d >>> n) & 255, (s >>> n) & 255, sa) << n;
+    return out | (255 << 24);
+  }
+  const fa = sa / 255, ga = da / 255;
+  for (let n = 0; n < 24; n += 8) {
+    const sc = ((s >>> n) & 255) / 255, dc = ((d >>> n) & 255) / 255;
+    const B = blendOf(mode, ga > 0 ? dc / ga : 0, fa > 0 ? sc / fa : 0);
+    out |= Math.round(clamp(sc * (1 - ga) + dc * (1 - fa) + fa * ga * B, 0, 1) * 255) << n;
+  }
+  return out | (Math.round(clamp(fa + ga - fa * ga, 0, 1) * 255) << 24);
+}
+
 const S = new Int32Array(4);
 
-/** Composites group buffer `src` onto `dst` inside box x0..x1, y0..y1 (frame samples) where the mask count of `dst`
- *  is `level`: the colour transform of the group (`fade`, else the float path when `cx` is set), then blend mode
- *  `mode` (glsl.ts `BLEND_MODE`), in bytes as FRAG_COMP does it. */
+/** Colour `v` of a group under its colour transform: `fade`, else the float path when `cx` is set. */
+function transformed(v: number, fade: number, cx: CxBytes | null): number {
+  if (fade <= 0 && cx === null) return v;
+  S[0] = v & 255; S[1] = (v >>> 8) & 255; S[2] = (v >>> 16) & 255; S[3] = v >>> 24;
+  if (fade > 0) faded(S, fade);
+  else cxFloat(S, cx!);
+  return pack(S[0]!, S[1]!, S[2]!, S[3]!);
+}
+
+/** Composites group buffer `src` onto `dst` inside box x0..x1, y0..y1 (frame samples) on the samples that the `level`
+ *  open masks of `dst` cover: the colour transform of the group (`fade`, else the float path when `cx` is set), then
+ *  blend mode `mode` (glsl.ts `BLEND_MODE`), in bytes as FRAG_COMP does it. */
 export function composite(dst: Samples, src: Samples, x0: number, y0: number, x1: number, y1: number, level: number, mode: number, fade: number, cx: CxBytes | null) {
   x0 = Math.max(x0, dst.cx0, src.x * SS); y0 = Math.max(y0, dst.cy0, src.y * SS);
   x1 = Math.min(x1, dst.cx1, (src.x + src.w) * SS); y1 = Math.min(y1, dst.cy1, (src.y + src.h) * SS);
-  const d = dst.data, s = src.data, mk = dst.masks;
-  for (let y = y0; y < y1; y++) {
-    for (let x = x0, j = dst.index(x0, y), k = src.index(x0, y) * 4; x < x1; x++, j++, k += 4) {
-      if (mk[j] !== level) continue;
-      S[0] = s[k]!; S[1] = s[k + 1]!; S[2] = s[k + 2]!; S[3] = s[k + 3]!;
-      if (fade > 0) faded(S, fade);
-      else if (cx) cxFloat(S, cx);
-      const o = j * 4;
-      if (mode === ADD) {
-        for (let n = 0; n < 4; n++) d[o + n] = Math.min(255, S[n]! + d[o + n]!);
-      } else if (mode === 0) {
-        const keep = 256 - S[3]!;
-        for (let n = 0; n < 4; n++) d[o + n] = S[n]! + ((d[o + n]! * keep) >> 8);
-      } else if (d[o + 3] === 255) {
-        for (let n = 0; n < 3; n++) d[o + n] = flashBlend(mode, d[o + n]!, S[n]!, S[3]!);
-      } else {
-        const sa = S[3]! / 255, da = d[o + 3]! / 255;
-        for (let n = 0; n < 3; n++) {
-          const sc = S[n]! / 255, dc = d[o + n]! / 255;
-          const B = blendOf(mode, da > 0 ? dc / da : 0, sa > 0 ? sc / sa : 0);
-          d[o + n] = Math.round(clamp(sc * (1 - da) + dc * (1 - sa) + sa * da * B, 0, 1) * 255);
+  if (x1 <= x0 || y1 <= y0) return;
+  const mask = level ? dst.masks[level]! : null;
+  // an empty sample of the group leaves the sample below (the rounding of overlay does not)
+  const skips = mode !== OVERLAY;
+  // the last colour and its transform: most px of a group have the colour of their neighbour
+  let from = 0, to = transformed(0, fade, cx);
+  const X0 = Math.floor(x0 / SS), X1 = Math.ceil(x1 / SS), Y0 = Math.floor(y0 / SS), Y1 = Math.ceil(y1 / SS);
+  for (let Y = Y0; Y < Y1; Y++) {
+    const down = DOWN[Math.max(y0 - Y * SS, 0) * 8 + Math.min(y1 - Y * SS, SS)]!;
+    let q = (Y - src.y) * src.w + X0 - src.x, p = (Y - dst.y) * dst.w + X0 - dst.x;
+    for (let X = X0; X < X1; X++, q++, p++) {
+      const sb = src.blocks[q]!, v = src.px[q]!;
+      if (sb === 0 && v === 0 && skips) continue;
+      let m = down * (X === X0 || X === X1 - 1 ? ACROSS[Math.max(x0 - X * SS, 0) * 8 + Math.min(x1 - X * SS, SS)]! : 15);
+      if (mask !== null) m &= mask[p]!;
+      if (m === 0) continue;
+      if (sb === 0) {
+        if (v !== from) { from = v; to = transformed(v, fade, cx); }
+        if (to === 0 && skips) continue;
+        if (m === ALL && (dst.blocks[p] === 0 || (mode === 0 && to >>> 24 === 255))) {
+          dst.flat(p, mode === 0 && to >>> 24 === 255 ? to : blendPx(mode, to, dst.px[p]!));
+          continue;
         }
-        d[o + 3] = Math.round(clamp(sa + da - sa * da, 0, 1) * 255);
+        const o = dst.split(p), pool = dst.pool;
+        for (; m; m &= m - 1) { const j = o + 31 - Math.clz32(m & -m); pool[j] = blendPx(mode, to, pool[j]!); }
+        continue;
+      }
+      const o = dst.split(p), pool = dst.pool, sp = src.pool, so = sb * N;
+      for (; m; m &= m - 1) {
+        const j = 31 - Math.clz32(m & -m), u = sp[so + j]!;
+        if (u !== from) { from = u; to = transformed(u, fade, cx); }
+        if (to === 0 && skips) continue;
+        pool[o + j] = blendPx(mode, to, pool[o + j]!);
       }
     }
   }
 }
 
-/** A Flash colour matrix (4 x 5, offsets in bytes) on the premultiplied px `p` (4 bytes each, `n` of them, at
- *  stride `step` bytes), in floats on straight colour, as the GPU renderer runs it (MATRIX_FRAG). */
-function colorMatrix(p: Uint8ClampedArray, n: number, m: readonly number[]) {
-  for (let i = 0, o = 0; i < n; i++, o += 4) {
-    const a = p[o + 3]! / 255, k = a > 0 ? 1 / (255 * a) : 0;
-    const r = p[o]! * k, g = p[o + 1]! * k, b = p[o + 2]! * k;
-    const oa = clamp(m[15]! * r + m[16]! * g + m[17]! * b + m[18]! * a + m[19]! / 255, 0, 1);
-    for (let c = 0; c < 3; c++) p[o + c] = Math.round(clamp(m[c * 5]! * r + m[c * 5 + 1]! * g + m[c * 5 + 2]! * b + m[c * 5 + 3]! * a + m[c * 5 + 4]! / 255, 0, 1) * oa * 255);
-    p[o + 3] = Math.round(oa * 255);
+/** Colour `v` under a Flash colour matrix (4 x 5, offsets in bytes), in floats on straight colour, as the GPU renderer
+ *  runs it (MATRIX_FRAG). */
+function matrixPx(v: number, m: readonly number[]): number {
+  const a = (v >>> 24) / 255, k = a > 0 ? 1 / (255 * a) : 0;
+  const r = (v & 255) * k, g = ((v >>> 8) & 255) * k, b = ((v >>> 16) & 255) * k;
+  const oa = clamp(m[15]! * r + m[16]! * g + m[17]! * b + m[18]! * a + m[19]! / 255, 0, 1);
+  let out = Math.round(oa * 255) << 24;
+  for (let c = 0; c < 3; c++) out |= Math.round(clamp(m[c * 5]! * r + m[c * 5 + 1]! * g + m[c * 5 + 2]! * b + m[c * 5 + 3]! * a + m[c * 5 + 4]! / 255, 0, 1) * oa * 255) << (c * 8);
+  return out;
+}
+
+/** The colour matrix `m` on every sample of `g`. */
+function colorMatrix(g: Samples, m: readonly number[]) {
+  const { px, blocks, pool } = g, n = g.w * g.h;
+  let from = 0, to = matrixPx(0, m);
+  for (let p = 0; p < n; p++) {
+    const b = blocks[p]!;
+    if (b === 0) {
+      if (px[p] !== from) { from = px[p]!; to = matrixPx(from, m); }
+      px[p] = to;
+    } else for (let k = b * N; k < b * N + N; k++) {
+      if (pool[k] !== from) { from = pool[k]!; to = matrixPx(from, m); }
+      pool[k] = to;
+    }
   }
 }
 
@@ -569,16 +741,16 @@ function colorMatrix(p: Uint8ClampedArray, n: number, m: readonly number[]) {
  *  its px. Adds the kinds that it does not run to `failed`. */
 export function groupFilters(g: Samples, list: Filter[], s: number, failed: Set<string>) {
   const n = g.w * g.h;
-  let px: Uint8ClampedArray | null = null, planes: Uint8Array[] | null = null;
-  /** The bitmap of the group as 4 planes. */
+  /** The bitmap of the group as 4 planes, when it is not in `g`. */
+  let planes: Uint8Array[] | null = null;
   const bitmap = (): Uint8Array[] => {
     if (planes) return planes;
     const p = [new Uint8Array(n), new Uint8Array(n), new Uint8Array(n), new Uint8Array(n)];
-    if (!px) {
-      px = new Uint8ClampedArray(n * 4);
-      for (let Y = 0; Y < g.h; Y++) for (let X = 0; X < g.w; X++) g.mean(X, Y, px, (Y * g.w + X) * 4);
+    const [r, gr, b, a] = p as [Uint8Array, Uint8Array, Uint8Array, Uint8Array];
+    for (let i = 0; i < n; i++) {
+      const v = g.mean(i);
+      if (v) { r[i] = v; gr[i] = v >>> 8; b[i] = v >>> 16; a[i] = v >>> 24; }
     }
-    for (let i = 0; i < n; i++) for (let c = 0; c < 4; c++) p[c]![i] = px[i * 4 + c]!;
     planes = p;
     return p;
   };
@@ -593,64 +765,62 @@ export function groupFilters(g: Samples, list: Filter[], s: number, failed: Set<
         shadowPlanes(bitmap(), g.w, g.h, f, s);
         break;
       case 'colorMatrix':
-        if (planes) {
-          const p: Uint8Array[] = planes;
-          px ??= new Uint8ClampedArray(n * 4);
-          for (let i = 0; i < n; i++) for (let c = 0; c < 4; c++) px[i * 4 + c] = p[c]![i]!;
-          colorMatrix(px, n, f.matrix);
-          planes = null;
-        } else if (px) colorMatrix(px, n, f.matrix);
-        else colorMatrix(g.data, g.stride * g.h * SS, f.matrix);
+        if (planes) { g.spread(planes); planes = null; }
+        colorMatrix(g, f.matrix);
         break;
       default:
         failed.add(f.type);
     }
   }
-  if (planes) {
-    const p: Uint8Array[] = planes;
-    px ??= new Uint8ClampedArray(n * 4);
-    for (let i = 0; i < n; i++) for (let c = 0; c < 4; c++) px[i * 4 + c] = p[c]![i]!;
-  }
-  if (px) g.spread(px);
+  if (planes) g.spread(planes);
 }
 
 // ------------------------------------------------------------ 3D pictures
 
 /** Maps the flat picture of a perspective object into `dst` inside box x0..x1, y0..y1 (frame samples), as Flash
- *  Player maps the bitmap of a 3D object (WARP_FRAG of glsl.ts): `pic` holds the picture px (premultiplied bytes, the
+ *  Player maps the bitmap of a 3D object (WARP_FRAG of glsl.ts): `pic` holds the picture px (premultiplied colours, the
  *  mean of their samples), `pw` x `ph`. `inv` (row-major 3 x 3) maps frame samples to picture px, projective. A device
  *  px takes the place of its top left corner, where the corners of the picture are the centres of its corner px, and
  *  mixes 4 picture px down first with weights of 8 bits. Only the samples inside the picture take the colour. */
-export function warp(dst: Samples, pic: Uint8ClampedArray, pw: number, ph: number, inv: readonly number[], x0: number, y0: number, x1: number, y1: number) {
+export function warp(dst: Samples, pic: Int32Array, pw: number, ph: number, inv: readonly number[], x0: number, y0: number, x1: number, y1: number) {
   x0 = Math.max(x0, dst.cx0); y0 = Math.max(y0, dst.cy0); x1 = Math.min(x1, dst.cx1); y1 = Math.min(y1, dst.cy1);
   if (x1 <= x0 || y1 <= y0) return;
   const [h0, h1, h2, h3, h4, h5, h6, h7, h8] = inv as [number, number, number, number, number, number, number, number, number];
-  const d = dst.data, T = new Int32Array(16), c = new Int32Array(4);
-  const texel = (x: number, y: number, o: number) => {
-    if (x < 0 || y < 0 || x >= pw || y >= ph) { T[o] = T[o + 1] = T[o + 2] = T[o + 3] = 0; return; }
-    const k = (y * pw + x) * 4;
-    T[o] = pic[k]!; T[o + 1] = pic[k + 1]!; T[o + 2] = pic[k + 2]!; T[o + 3] = pic[k + 3]!;
+  const texel = (x: number, y: number) => (x < 0 || y < 0 || x >= pw || y >= ph ? 0 : pic[y * pw + x]!);
+  /** True when the centre of sample (sx, sy) is in the picture, `edge` px or more inside it. */
+  const inside = (sx: number, sy: number, edge: number) => {
+    const px = sx + 0.5, py = sy + 0.5, w = h6 * px + h7 * py + h8;
+    if (!(w > 0)) return false;
+    const u = (h0 * px + h1 * py + h2) / w, v = (h3 * px + h4 * py + h5) / w;
+    return u >= edge && v >= edge && u < pw - edge && v < ph - edge;
   };
   for (let Y = Math.floor(y0 / SS); Y * SS < y1; Y++) {
     for (let X = Math.floor(x0 / SS); X * SS < x1; X++) {
-      const cx = X * SS, cy = Y * SS, qz = h6 * cx + h7 * cy + h8;
+      const cx = X * SS, cy = Y * SS;
+      let m = DOWN[Math.max(y0 - cy, 0) * 8 + Math.min(y1 - cy, SS)]! * ACROSS[Math.max(x0 - cx, 0) * 8 + Math.min(x1 - cx, SS)]!;
+      // the picture is a convex shape in the frame: with the corner samples well inside it, all are
+      const e = SS - 1;
+      if (!(inside(cx, cy, 1e-6) && inside(cx + e, cy, 1e-6) && inside(cx, cy + e, 1e-6) && inside(cx + e, cy + e, 1e-6))) {
+        for (let k = 0; k < N; k++) if (!inside(cx + (k % SS), cy + Math.floor(k / SS), 0)) m &= ~(1 << k);
+        if (m === 0) continue;
+      }
+      const qz = h6 * cx + h7 * cy + h8;
       const tx = clamp((((h0 * cx + h1 * cy + h2) / qz) * (pw - 1)) / pw, 0, pw - 1), ty = clamp((((h3 * cx + h4 * cy + h5) / qz) * (ph - 1)) / ph, 0, ph - 1);
       const u = Math.floor(tx * 65536), v = Math.floor(ty * 65536), ix = u >> 16, iy = v >> 16, fx = (u >> 8) & 255, fy = (v >> 8) & 255;
-      texel(ix, iy, 0); texel(ix + 1, iy, 4); texel(ix, iy + 1, 8); texel(ix + 1, iy + 1, 12);
-      for (let n = 0; n < 4; n++) {
-        const left = T[n]! + (((T[8 + n]! - T[n]!) * fy) >> 8), right = T[4 + n]! + (((T[12 + n]! - T[4 + n]!) * fy) >> 8);
-        c[n] = left + (((right - left) * fx) >> 8);
-      }
-      for (let sy = Math.max(cy, y0); sy < Math.min(cy + SS, y1); sy++) {
-        for (let sx = Math.max(cx, x0); sx < Math.min(cx + SS, x1); sx++) {
-          const px = sx + 0.5, py = sy + 0.5, w = h6 * px + h7 * py + h8;
-          if (!(w > 0)) continue;
-          const u2 = (h0 * px + h1 * py + h2) / w, v2 = (h3 * px + h4 * py + h5) / w;
-          if (u2 < 0 || v2 < 0 || u2 >= pw || v2 >= ph) continue;
-          const o = dst.index(sx, sy) * 4;
-          d[o] = c[0]!; d[o + 1] = c[1]!; d[o + 2] = c[2]!; d[o + 3] = c[3]!;
+      const t00 = texel(ix, iy), t10 = texel(ix + 1, iy), t01 = texel(ix, iy + 1), t11 = texel(ix + 1, iy + 1);
+      let c = t00;
+      if (t10 !== t00 || t01 !== t00 || t11 !== t00) {
+        c = 0;
+        for (let n = 0; n < 32; n += 8) {
+          const a = (t00 >>> n) & 255, b = (t10 >>> n) & 255;
+          const left = a + (((((t01 >>> n) & 255) - a) * fy) >> 8), right = b + (((((t11 >>> n) & 255) - b) * fy) >> 8);
+          c |= (left + (((right - left) * fx) >> 8)) << n;
         }
       }
+      const p = (Y - dst.y) * dst.w + X - dst.x;
+      if (m === ALL) { dst.flat(p, c); continue; }
+      const o = dst.split(p), pool = dst.pool;
+      for (; m; m &= m - 1) pool[o + 31 - Math.clz32(m & -m)] = c;
     }
   }
 }
