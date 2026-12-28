@@ -1,10 +1,12 @@
 // The 16:9 mod of Cirno's Perfect Math Class, on a small movie with the shapes and depths that it names: objects that
 // the movie shows only on its stage go on to the edge of the 16:9 box, and the lyric line stays over the band of the
-// chorus also when another mod put its own shape in place of the band.
+// chorus also when another mod put its own shape in place of the band. With the mod without lyrics the line and its
+// button go, and the captions stay where the movie has them.
 import { expect, test } from 'bun:test';
+import clean from '../mods/iosys_toho9_sansuukyoushitsu/clean';
 import wide from '../mods/iosys_toho9_sansuukyoushitsu/wide';
 import type { DocCharacter, Frame, PlaceOp, Shape, SwfDoc } from '../src/format/doc';
-import { defineMod, modPlayback } from '../src/mod';
+import { defineMod, modPlayback, type Mod } from '../src/mod';
 
 const box = (id: number, w: number, h: number, paths = 1): Shape => ({
   kind: 'shape', id, bounds: { xmin: 0, xmax: w, ymin: 0, ymax: h }, lines: [],
@@ -15,12 +17,15 @@ const box = (id: number, w: number, h: number, paths = 1): Shape => ({
 const SPEED = 108;
 
 /** A movie whose object at depth 123 first shows at frame 336 and then moves right, and whose lyric (depth 241) and
- *  band (depth 110) show from frame 661. */
+ *  band (depth 110) show from frame 661. A caption (depth 17) shows from frame 493, the switch of the lyric line (depth
+ *  259, with its buttons "Lyric off" and "Lyric on" at 2 and 4) on all frames. */
 function movie(): SwfDoc {
   const at = (tx: number) => ({ a: 1, b: 0, c: 0, d: 1, tx, ty: 0 });
   const place = (depth: number, char: number | undefined, tx: number): PlaceOp => ({ op: 'place', depth, move: char === undefined, ...(char === undefined ? {} : { char }), matrix: at(tx) });
   const frames: Frame[] = Array.from({ length: 700 }, (_, f) => ({
     ops: [
+      ...(f === 0 ? [place(259, 30, 0)] : []),
+      ...(f === 493 ? [place(17, 5, 0)] : []),
       ...(f === 336 ? [place(123, 112, -3000)] : []),
       ...(f > 336 ? [place(123, undefined, -3000 + (f - 336) * SPEED)] : []),
       ...(f === 661 ? [place(110, 259, 0), place(241, 5, 0)] : []),
@@ -28,6 +33,7 @@ function movie(): SwfDoc {
   }));
   const characters: Record<number, DocCharacter> = {};
   for (const c of [box(5, 100, 100), box(41, 900, 900), box(112, 100, 100), box(259, 100, 100), box(639, 7300, 4620, 6)]) characters[c.id] = c;
+  characters[30] = { kind: 'sprite', id: 30, timeline: { frames: [{ ops: [place(2, 5, 0), place(4, 5, 0)] }] } };
   return {
     v: 1, source: { file: 't', sha256: '' }, swfVersion: 8, stage: { x: 0, y: 0, width: 9600, height: 7200 }, fps: 30, frameCount: 700,
     background: [0, 0, 0, 255], symbols: {}, skipped: {}, warnings: [], scripts: {}, characters, root: { frames },
@@ -54,4 +60,14 @@ test('the lyric line is over the band of the chorus, also when a mod changes the
     expect(root.children.get(241)!.matrix.ty).toBe(-1180);
     expect(root.children.get(109.75)!.matrix.tx).toBeLessThan(root.children.get(110)!.matrix.tx);
   }
+});
+
+test('without lyrics the line goes, the switch shows "Lyric off" and the captions do not move', () => {
+  const plain = modPlayback(movie(), [clean]).player.at(690);
+  expect(plain.children.has(241)).toBe(false);
+  expect([...plain.children.get(259)!.children.keys()]).toEqual([2]);
+  expect(modPlayback(movie(), [clean, wide]).player.at(690).children.has(241)).toBe(false);
+  const caption = (mods: Mod[]) => modPlayback(movie(), mods).player.at(540).children.get(17)!.matrix.ty;
+  expect(caption([wide])).toBe(-440);
+  expect(caption([clean, wide])).toBe(0);
 });

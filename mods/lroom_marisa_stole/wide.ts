@@ -9,16 +9,16 @@
 //   picture. The panels get 6 px wider on each side, so their ends are outside the picture.
 // From 68 s the lyric line (depth 371) is in the bottom bar. The mod moves it up into the bottom of the picture and
 // gives it the edges of sub.ts. The big words "why why why why don't I miss you a lot, forever?" (84..90 s) reach down to
-// the same place: they get a little smaller, so both can be read.
+// the same place: they get a little smaller, so both can be read. Without the line (the `clean` mod) they keep their size.
 import type { Matrix } from '../../src/format/doc';
 import { mul } from '../../src/geom';
 import { defineMod, type Box } from '../../src/mod';
 import { relook } from '../sub';
-import { LYRICS, SUB } from './sub';
+import { LYRIC, LYRICS, SUB } from './sub';
 
 /** The 16:9 band of the stage (twips). */
 const BAND: Box = { x: 0, y: 900, width: 9600, height: 5400 };
-const BARS = 370, FRAME = 372, LYRIC = 371;
+const BARS = 370, FRAME = 372;
 /** The lyric line goes up by this distance (twips): its bottom goes from y 349 px to y 307 px. */
 const LIFT = 840;
 
@@ -51,8 +51,8 @@ const WORDS = new Set([569, 579, 582, 587, 593]);
 const SMALLER = 0.87, CORNER = [440, 2520] as const;
 const CLEAR = mul(scaleX(SMALLER, CORNER[0]), scaleY(SMALLER, CORNER[1]));
 
-/** The objects that the mod scales. All are objects of the root. */
-const MOVED: ReadonlySet<number> = new Set([...CARDS.keys(), ...PANELS, ...WORDS]);
+/** The objects that the mod scales, with and without a lyric line on screen. All are objects of the root. */
+const ALWAYS: ReadonlySet<number> = new Set([...CARDS.keys(), ...PANELS]), WITH_LYRIC: ReadonlySet<number> = new Set([...ALWAYS, ...WORDS]);
 
 export default defineMod({
   id: 'wide',
@@ -66,7 +66,7 @@ export default defineMod({
       f.swap(lines);
       f.remove({ path: [BARS] });
       f.remove({ path: [FRAME] });
-      f.edit({ char: MOVED }, (c) => {
+      f.edit({ char: f.at([LYRIC]) ? WITH_LYRIC : ALWAYS }, (c) => {
         const longer = CARDS.get(c.char);
         c.matrix = longer ? mul(c.matrix, longer) : mul(PANELS.has(c.char) ? PAST_EDGES : CLEAR, c.matrix);
       });

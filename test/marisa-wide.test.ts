@@ -1,10 +1,11 @@
 // The 16:9 mod of lroom_marisa_stole: a flag card that goes on after it stops still covers the picture, and its front
-// edge stays where the movie puts it.
+// edge stays where the movie puts it. The mod without lyrics: the lines go, and the big words of `wide` keep their size.
 import { expect, test } from 'bun:test';
+import clean from '../mods/lroom_marisa_stole/clean';
 import wide from '../mods/lroom_marisa_stole/wide';
 import type { SwfDoc } from '../src/format/doc';
 import { box } from '../src/geom';
-import { modPlayback } from '../src/mod';
+import { modPlayback, type Mod } from '../src/mod';
 
 /** A root with one flag card (character `char`) at `tx`, `ty` twips. */
 const movie = (char: number, tx: number, ty: number): SwfDoc => ({
@@ -32,3 +33,14 @@ for (const [name, char, dx, dy] of CARDS) {
     if (dy) expect(dy > 0 ? b.ymax : b.ymin).toBeCloseTo((dy > 0 ? 6300 : 900) + dy);
   });
 }
+
+test('without lyrics the line and the captions go, and the big words keep their size', () => {
+  const doc = movie(569, 440, 2520);
+  for (const id of [5, 60, 63, 67, 68]) doc.characters[id] = { kind: 'sprite', id, timeline: { frames: [{ ops: [] }] } };
+  const place = (depth: number, char: number) => ({ op: 'place' as const, depth, move: false, char, matrix: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 } });
+  doc.root.frames[0]!.ops.push(place(371, 5), place(30, 60), place(48, 63), place(51, 67), place(54, 68));
+  const root = (mods: Mod[]) => modPlayback(doc, mods).player.at(0);
+  expect([...root([clean]).children.keys()]).toEqual([114]);
+  expect(root([wide]).children.get(114)!.matrix.a).toBeCloseTo(0.87);
+  expect(root([clean, wide]).children.get(114)!.matrix.a).toBe(1);
+});
