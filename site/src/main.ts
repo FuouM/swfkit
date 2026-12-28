@@ -875,7 +875,7 @@ btnStart.addEventListener('click', () => setTime(0));
 btnPrev.addEventListener('click', () => step(-1));
 btnNext.addEventListener('click', () => step(1));
 menuFull.addEventListener('click', frame.toggleFull);
-menuCopy.addEventListener('click', copyFrame);
+menuCopy.addEventListener('click', () => void copyFrame());
 menuRender.addEventListener('click', () => {
   if (rendering) rendering.abort();
   else void render();
@@ -940,20 +940,28 @@ async function render() {
   }
 }
 
-/** Copies the frame on screen to the clipboard as a PNG. The WebGL canvas keeps no frame after it is shown (no
- *  preserved drawing buffer, as that costs time on each frame), so the GPU renderer draws the frame again and the
- *  canvas gives its image in the same task. */
-function copyFrame() {
+let copying = false;
+/** Copies the frame on screen to the clipboard as a PNG, one copy at a time: each is a draw, a read of the whole canvas
+ *  and a PNG, and copies that pile up stall the GPU. The WebGL canvas keeps no frame after it is shown (no preserved
+ *  drawing buffer, as that costs time on each frame), so the GPU renderer draws the frame again and the canvas gives
+ *  its image in the same task. */
+async function copyFrame() {
   const o = open;
-  if (!o || lastTick < 0 || (o.soft && !o.soft.shown)) return;
-  if (o.gpu) paint(o, lastTick);
-  const canvas = o.gpu ? gpuCanvas : c2d;
-  const png = Promise.withResolvers<Blob>();
-  canvas.toBlob((b) => (b ? png.resolve(b) : png.reject(new Error('the canvas gave no image'))), 'image/png');
-  navigator.clipboard.write([new ClipboardItem({ 'image/png': png.promise })]).then(
-    () => notify('Frame copied', 1200),
-    (e: unknown) => showStatus(`Copy failed: ${e instanceof Error ? e.message : String(e)}`, true),
-  );
+  if (copying || !o || lastTick < 0 || (o.soft && !o.soft.shown)) return;
+  copying = true;
+  try {
+    if (o.gpu) paint(o, lastTick);
+    const canvas = o.gpu ? gpuCanvas : c2d;
+    const png = Promise.withResolvers<Blob>();
+    canvas.toBlob((b) => (b ? png.resolve(b) : png.reject(new Error('the canvas gave no image'))), 'image/png');
+    // no await before this: the browser takes a write only in the task of the key or the click
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': png.promise })]);
+    notify('Frame copied', 1200);
+  } catch (e) {
+    showStatus(`Copy failed: ${e instanceof Error ? e.message : String(e)}`, true);
+  } finally {
+    copying = false;
+  }
 }
 // the keys of pve's player; PageUp/PageDown step through the movies (pve: the sections of the song)
 document.addEventListener('keydown', (e) => {
@@ -963,9 +971,9 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     return;
   }
-  // Ctrl+C copies the frame, unless the page has selected text
+  // Ctrl+C copies the frame, unless the page has selected text; a held Ctrl+C copies it once
   if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'c' && !getSelection()?.toString()) {
-    copyFrame();
+    if (!e.repeat) void copyFrame();
     e.preventDefault();
     return;
   }
