@@ -2,7 +2,8 @@
 // the movies of `movies/index.json` (tools/pages/pack.ts) in a list, the picked one in a monitor. A movie plays its
 // frames to play (`playRange`). Its sound (sound.webm) is the clock; a silent movie runs on the page clock. The GPU
 // renderer draws into a render target, and a full-screen pass copies it to the canvas as sRGB over black. The Canvas2D
-// renderer draws on the CPU into a second canvas.
+// renderer draws on the CPU in a worker (softdraw.ts), and each frame that is done goes into a second canvas. Playback
+// goes on meanwhile and shows the frames that the CPU gives.
 // The drawing buffer has the stage aspect. Its size: RES "Screen" takes the device px of the picture area (CSS px times
 // devicePixelRatio, again after each resize), a fixed height takes that many px. The GPU targets have FLASH_GRID x
 // FLASH_GRID samples per px, so a size over the WebGL limit is made smaller (the title shows it).
@@ -16,13 +17,11 @@
 import './style.css';
 import * as THREE from 'three';
 import { SOUND_FILE, type Matrix, type Rgba, type SwfDoc } from '../../src/format/doc';
-import { SwfRenderer } from '../../src/draw';
 import { FLASH_GRID, fitView } from '../../src/geom';
 import { FSPass } from '../../src/gl';
 import { GROUP_MARGIN, SwfGpuRenderer } from '../../src/gpu';
 import { loadModMedia, loadSwfMovie, videoFrames, type SwfMedia } from '../../src/library';
-import { modPlayback, type ModPlayer } from '../../src/mod';
-import { clipPlayback, frameAt, type SwfPlayer } from '../../src/play';
+import { frameAt } from '../../src/play';
 import { SamePicture } from '../../src/same';
 import { ScanAhead, ScanPool } from '../../src/scanpool';
 import { MODS, SURPRISES } from '../../mods/index';
@@ -32,7 +31,9 @@ import { attachPlayer, formatTime, TRANSPORT_ICONS as ICON } from 'soulwindow/ru
 import { timeSeek } from 'soulwindow/vanilla';
 import { SoundClock } from './clock';
 import { mountModsMenu } from './mods-menu';
+import { playbackOf, type Playback } from './playback';
 import { pickRenderFile, renderVideo } from './render';
+import { SoftDraw } from './softdraw';
 import { sw, themeMenu } from './soulwindow';
 import { mountSurprises } from './surprises';
 
@@ -41,6 +42,9 @@ const BG: Rgba = [0, 0, 0, 255];
 const VIDEO_AHEAD = 3;
 /** The wait after the last resize before the renderer gets the new size (ms). */
 const RESIZE_WAIT = 150;
+/** A frame of the Canvas2D renderer that takes longer than this (ms) shows a note. */
+const SOFT_WAIT = 300;
+const SOFT_NOTE = 'Drawing on the CPU...';
 /** Playback speeds (pve's player). The sound plays faster or slower with its pitch. */
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 /** The height of a render (px) when RES is Screen. */
@@ -117,19 +121,10 @@ void main() {
   fragColor = vec4(s * c.a, 1.0);
 }`, { src: { value: out.texture } });
 
-interface Open {
+interface Open extends Playback {
   movie: MovieEntry;
   doc: SwfDoc;
-  player: SwfPlayer;
-  /** The player with the mods that are on and the surprises; null: there are none (the player of the movie draws as it is). */
-  modded: ModPlayer | null;
-  /** The ids of the mods that are on, in the order of the list. */
-  mods: string[];
-  /** The tick of the first frame to play. */
-  offset: number;
   media: SwfMedia;
-  /** The shown box in twips: the stage, or the box of the mods. */
-  stage: { x: number; y: number; width: number; height: number };
   view: Matrix;
   /** Frame px per stage twip times 20: frame px per stage px. */
   px: number;
@@ -139,13 +134,25 @@ interface Open {
   gpu: SwfGpuRenderer | null;
   /** The scans ahead of playback for the GPU renderer. */
   ahead: ScanAhead | null;
-  /** Knows the picture on the canvas. */
+  /** Knows the picture on the canvas (Canvas2D: the newest one that it was asked for). */
   same: SamePicture;
-  ref: SwfRenderer | null;
+  soft: Soft | null;
   audio: HTMLAudioElement | null;
   /** Video streams with a decode under way. */
   decoding: Set<number>;
   secrets: Secrets | null;
+}
+
+/** The Canvas2D renderer of the open movie. */
+interface Soft {
+  draw: SoftDraw;
+  /** The newest frame that it was asked for. A later tick with the same picture takes the place of its tick. */
+  asked: { tick: number; done: boolean };
+  /** It has shown a frame. Until then the canvas on screen is the one before it. */
+  shown: boolean;
+  /** The last frame failed, and the status says so. */
+  failed: boolean;
+  unsupported: string[];
 }
 
 /** The surprises of the open movie, the ticks of the clicks on them, and those that are found. */
@@ -161,6 +168,8 @@ let clockT = 0, clockAt = 0;
 /** The time of the playing sound, smooth between the steps of its `currentTime`. */
 const soundClock = new SoundClock();
 let lastTick = -1;
+/** The tick on screen: the Canvas2D renderer shows a tick some time after `lastTick` has it. */
+let shownTick = -1;
 let looping = false;
 let volume = 1, muted = false;
 let speed = 1;
@@ -192,7 +201,7 @@ const modsMenu = mountModsMenu(el('menu-right', HTMLDivElement), async (ids) => 
   const o = open;
   if (!o) return;
   store.set(`mods.${o.movie.name}`, ids.join(','));
-  Object.assign(o, playbackOf(o.movie, o.doc, ids, o.secrets));
+  Object.assign(o, playbackOf(o.movie.name, o.doc, ids, o.secrets, steadyLines.checked));
   if (o.modded) await loadModMedia(`${MOVIES}${encodeURIComponent(o.movie.name)}/`, o.modded.doc, o.media);
   showMods(o);
   attachRenderer(o);
@@ -299,7 +308,7 @@ function renderList() {
 
 function renderInfo(o: Open) {
   const m = o.movie;
-  const unsupported = (o.gpu ?? o.ref)?.unsupported ?? [];
+  const unsupported = (o.gpu ?? o.soft)?.unsupported ?? [];
   const rows: [string, string][] = [
     ['Folder', `movies/${m.name}/`],
     ['Stage', `${m.stage[0]} x ${m.stage[1]} px, ${m.fps} fps, ${m.frames} root frames`],
@@ -318,6 +327,7 @@ function close() {
   open.audio?.pause();
   open.audio?.removeAttribute('src');
   open.gpu?.dispose();
+  dropSoft(open);
   open.ahead = null;
   for (const v of open.media.videos.values()) v.dispose();
   surprises.show([], open.stage);
@@ -333,17 +343,27 @@ function bufferSize(sw: number, sh: number, gpu: boolean, res = Number(resSel.va
   return [Math.max(1, Math.floor(aw * k)), Math.max(1, Math.floor(ah * k)), aw, ah];
 }
 
-/** Makes the renderer that the renderer select names at the size of `bufferSize`, and shows its canvas. A render
- *  takes RENDER_RES for RES Screen and an even size (the video encoders need it). */
+/** Ends the Canvas2D renderer of `o`, also in the middle of a frame. */
+function dropSoft(o: Open) {
+  o.soft?.draw.dispose();
+  o.soft = null;
+  endSoftNote();
+}
+
+/** Makes the renderer that the renderer select names at the size of `bufferSize`, and shows its canvas (that of the
+ *  Canvas2D renderer comes with its first frame). A render takes RENDER_RES for RES Screen and an even size (the video
+ *  encoders need it). */
 function attachRenderer(o: Open, render = false) {
   o.gpu?.dispose();
   o.gpu = null;
   o.ahead = null;
-  o.ref = null;
+  dropSoft(o);
   o.same.reset();
   const useGpu = rendererSel.value === 'gpu';
   const [bw, bh, aw, ah] = bufferSize(o.stage.width / 20, o.stage.height / 20, useGpu, render ? Number(resSel.value) || RENDER_RES : undefined);
   const w = render ? Math.max(2, bw & ~1) : bw, h = render ? Math.max(2, bh & ~1) : bh;
+  // 0: the movie is new, and the canvas has the picture of another one
+  const first = o.px === 0;
   o.w = w;
   o.h = h;
   o.view = fitView(o.stage, w, h);
@@ -354,14 +374,15 @@ function attachRenderer(o: Open, render = false) {
     o.gpu = new SwfGpuRenderer(gl, o.player, o.media, w, h);
     o.gpu.warm();
     // its own players run half a second ahead (as the perf page)
-    o.ahead = new ScanAhead(() => playbackOf(o.movie, o.doc, o.mods, o.secrets).player, pool, Math.max(6, Math.round(o.movie.fps * 0.5)));
+    o.ahead = new ScanAhead(() => playbackOf(o.movie.name, o.doc, o.mods, o.secrets, steadyLines.checked).player, pool, Math.max(6, Math.round(o.movie.fps * 0.5)));
   } else {
-    c2d.width = w;
-    c2d.height = h;
-    o.ref = new SwfRenderer(o.player, o.media);
+    const draw = new SoftDraw({ name: o.movie.name, doc: o.doc, mods: o.mods, steady: steadyLines.checked }, o.media);
+    o.soft = { draw, asked: { tick: -1, done: true }, shown: false, failed: false, unsupported: [] };
   }
-  gpuCanvas.hidden = !useGpu;
-  c2d.hidden = useGpu;
+  if (useGpu || first) {
+    gpuCanvas.hidden = !useGpu;
+    c2d.hidden = true;
+  }
   // the phone layout gives the picture the stage aspect (SoulWindow's .daw-player)
   frameBox.style.setProperty('--sw-player-aspect', `${o.stage.width} / ${o.stage.height}`);
   resText.textContent = w === aw ? `[${w}\u00d7${h}]` : `[${w}\u00d7${h} \u00b7 GPU limit, asked ${aw}\u00d7${ah}]`;
@@ -390,20 +411,6 @@ function applyAudio() {
   vol.hidden = !canVolume;
 }
 
-/** The playback of movie `m` with the mods `ids` that it has (none: the movie's own player), with steady lines when
- *  their box is checked. A mod with the pen `exact` has them always. The surprises `secrets` come after the mods. */
-function playbackOf(m: MovieEntry, doc: SwfDoc, ids: readonly string[], secrets: Secrets | null): Pick<Open, 'player' | 'modded' | 'mods' | 'offset' | 'stage'> {
-  const mods = (MODS[m.name] ?? []).filter((d) => ids.includes(d.id));
-  if (!mods.length && !secrets) {
-    const pb = clipPlayback(doc);
-    if (steadyLines.checked) pb.player.pen = 'exact';
-    return { player: pb.player, modded: null, mods: [], offset: pb.offset, stage: doc.stage };
-  }
-  const pb = modPlayback(doc, secrets ? [...mods, secrets.def.mod(secrets.clicks)] : mods);
-  if (steadyLines.checked) pb.player.pen = 'exact';
-  return { player: pb.player, modded: pb.player, mods: mods.map((d) => d.id), offset: pb.offset, stage: pb.player.box };
-}
-
 /** Shows the mods of the open movie in the menu and the URL. */
 function showMods(o: Open) {
   history.replaceState(null, '', `?m=${encodeURIComponent(o.movie.name)}${o.mods.length ? `&mods=${o.mods.join(',')}` : ''}`);
@@ -426,11 +433,11 @@ async function openMovie(m: MovieEntry, startAt = 0, ids?: string[]) {
     if (seq !== loadSeq) { for (const v of media.videos.values()) v.dispose(); return; }
     const def = SURPRISES[m.name];
     const secrets: Secrets | null = def ? { def, clicks: new Map(), found: new Set() } : null;
-    const pb = playbackOf(m, doc, ids ?? (store.get(`mods.${m.name}`) ?? '').split(',').filter(Boolean), secrets);
+    const pb = playbackOf(m.name, doc, ids ?? (store.get(`mods.${m.name}`) ?? '').split(',').filter(Boolean), secrets, steadyLines.checked);
     if (pb.modded) await loadModMedia(url, pb.modded.doc, media);
     const o: Open = {
       movie: m, doc, ...pb,
-      media, view: fitView(doc.stage, 1, 1), px: 0, w: 1, h: 1, gpu: null, ahead: null, same: new SamePicture(), ref: null, audio: null, decoding: new Set(), secrets,
+      media, view: fitView(doc.stage, 1, 1), px: 0, w: 1, h: 1, gpu: null, ahead: null, same: new SamePicture(), soft: null, audio: null, decoding: new Set(), secrets,
     };
     showMods(o);
     if (m.sound) {
@@ -571,6 +578,10 @@ function scanAhead(o: Open, tick: number) {
 
 /** Shows `tick`. A tick with the picture that is on the canvas draws only when `always` is true. */
 function paint(o: Open, tick: number, always = true) {
+  if (o.soft) {
+    void paintSoft(o, o.soft, tick);
+    return;
+  }
   const t0 = performance.now();
   const { view, px } = viewAt(o, tick);
   const repeat = o.same.next(o.player.at(tick), view, px) && !always;
@@ -581,17 +592,86 @@ function paint(o: Open, tick: number, always = true) {
     o.gpu.draw(tick, view, px);
     o.gpu.end(out);
     screen.render(gl, null);
-  } else if (o.ref) {
-    ctx2d.setTransform(1, 0, 0, 1, 0, 0);
-    ctx2d.fillStyle = 'black';
-    ctx2d.fillRect(0, 0, o.w, o.h);
-    o.ref.draw(ctx2d, tick, view, px);
   }
-  showTargets(o, tick);
+  onScreen(o, tick);
   scanAhead(o, tick);
   renderMs = renderMs * 0.9 + (performance.now() - t0) * 0.1;
   lastTick = tick;
+}
+
+/** `tick` is on the canvas: its number and its surprises. */
+function onScreen(o: Open, tick: number) {
+  shownTick = tick;
+  showTargets(o, tick);
   frameNow.textContent = `${tick - o.offset + 1} / ${o.movie.play.frames}`;
+}
+
+let softTimer = 0;
+/** Shows SOFT_NOTE when the frame under way takes long and the user waits for it: it is the first one of the renderer,
+ *  or the movie is paused. */
+function startSoftNote(o: Open, s: Soft) {
+  if (softTimer) return;
+  softTimer = window.setTimeout(() => {
+    softTimer = 0;
+    if (open === o && o.soft === s && s.draw.busy && status.hidden && (!playing || !s.shown)) showStatus(SOFT_NOTE);
+  }, SOFT_WAIT);
+}
+
+function endSoftNote() {
+  clearTimeout(softTimer);
+  softTimer = 0;
+  if (status.textContent === SOFT_NOTE) showStatus('');
+}
+
+/** Asks the Canvas2D renderer for `tick` and shows it when it is done. A frame takes up to many seconds, so a tick with
+ *  the picture that it was asked for last never draws again (but a video has frames of its own). */
+async function paintSoft(o: Open, s: Soft, tick: number) {
+  const { view, px } = viewAt(o, tick);
+  lastTick = tick;
+  if (o.same.next(o.player.at(tick), view, px) && !o.media.videos.size) {
+    s.asked.tick = tick;
+    if (s.asked.done) onScreen(o, tick);
+    return;
+  }
+  const asked: Soft['asked'] = { tick, done: false };
+  s.asked = asked;
+  startSoftNote(o, s);
+  try {
+    const p = await s.draw.draw(() => ({ tick, w: o.w, h: o.h, view, px, clicks: o.secrets?.clicks ?? null, videos: videosAt(o, tick) }));
+    if (!p || o.soft !== s) return;
+    if (c2d.width !== p.w || c2d.height !== p.h) {
+      c2d.width = p.w;
+      c2d.height = p.h;
+    }
+    ctx2d.putImageData(new ImageData(p.data, p.w, p.h), 0, 0);
+    gpuCanvas.hidden = true;
+    c2d.hidden = false;
+    if (s.failed) showStatus('');
+    s.failed = false;
+    s.shown = asked.done = true;
+    renderMs = p.ms;
+    if (p.unsupported.length !== s.unsupported.length) {
+      s.unsupported = p.unsupported;
+      renderInfo(o);
+    }
+    onScreen(o, asked.tick);
+    if (playing || !s.draw.busy) endSoftNote();
+  } catch (e) {
+    if (o.soft !== s) return;
+    endSoftNote();
+    o.same.reset();
+    s.failed = true;
+    showStatus(`Canvas2D cannot draw this frame at ${o.w}\u00d7${o.h}: ${e instanceof Error ? e.message : String(e)}. Try a lower RES or the GPU renderer`, true);
+  }
+}
+
+/** The decoded video frames that `tick` shows, for the worker of the Canvas2D renderer. */
+function videosAt(o: Open, tick: number): [number, number, VideoFrame][] {
+  if (!o.media.videos.size) return [];
+  return [...videoFrames(o.player.doc, o.player.at(tick))].flatMap(([id, ns]) => [...ns].flatMap((n): [number, number, VideoFrame][] => {
+    const f = o.media.videos.get(id)?.at(n);
+    return f ? [[id, n, f.clone()]] : [];
+  }));
 }
 
 /** Shows the places of the surprises on `tick` (a render of the video has none). */
@@ -622,7 +702,7 @@ function showClicks(o: Open) {
 function clickSurprise(target: Target) {
   const o = open, s = o?.secrets;
   if (!o || !s) return;
-  click(s.clicks, target, lastTick);
+  click(s.clicks, target, shownTick);
   if (target.sound !== undefined) {
     const a = new Audio(`${MOVIES}${encodeURIComponent(o.movie.name)}/sounds/${target.sound}.mp3`);
     a.volume = volume;
@@ -630,7 +710,7 @@ function clickSurprise(target: Target) {
     a.play().catch((e: unknown) => showStatus(`Sound: ${String(e)}`, true));
   }
   showClicks(o);
-  if (s.found.has(target.surprise) || !isFound(target, s.def.targets(o.player.doc, o.player.at(lastTick)))) return;
+  if (s.found.has(target.surprise) || !isFound(target, s.def.targets(o.player.doc, o.player.at(shownTick)))) return;
   s.found.add(target.surprise);
   showSecrets();
   const n = s.def.list.length, all = s.found.size === n;
@@ -660,7 +740,8 @@ function loop(now: number) {
   seek.setTime(t);
   if (now - lastStats < 500) return;
   lastStats = now;
-  const fps = `${(1000 / frameMs).toFixed(0)} FPS`, ms = `${renderMs.toFixed(1)} ms`;
+  // the page draws faster than the worker of the Canvas2D renderer
+  const fps = `${(1000 / (open.soft ? Math.max(frameMs, renderMs) : frameMs)).toFixed(open.soft && renderMs > 100 ? 1 : 0)} FPS`, ms = `${renderMs.toFixed(1)} ms`;
   fpsText.textContent = fps;
   msText.textContent = ms;
   // the group box title is not on the screen in fullscreen: the bar carries the same numbers
@@ -717,7 +798,7 @@ steadyLines.addEventListener('change', () => {
   store.set('steadyLines', steadyLines.checked ? 'on' : 'off');
   steadyLines.blur();
   if (!open) return;
-  Object.assign(open, playbackOf(open.movie, open.doc, open.mods, open.secrets));
+  Object.assign(open, playbackOf(open.movie.name, open.doc, open.mods, open.secrets, steadyLines.checked));
   attachRenderer(open);
   draw(time(), !playing);
 });
@@ -769,6 +850,8 @@ async function render() {
   const label = menuRender.innerHTML;
   menuRender.textContent = 'Cancel render (Esc)';
   attachRenderer(o, true);
+  // a frame of the Canvas2D renderer can take long: a cancel does not wait for its end
+  job.signal.addEventListener('abort', () => dropSoft(o));
   const frames = o.movie.play.frames, t0 = performance.now();
   try {
     await renderVideo({
@@ -778,8 +861,15 @@ async function render() {
         const tick = o.offset + i;
         await feedVideo(o, tick, true);
         job.signal.throwIfAborted();
-        paint(o, tick);
-        return o.gpu ? gpuCanvas : c2d;
+        if (!o.soft) {
+          paint(o, tick);
+          return gpuCanvas;
+        }
+        await paintSoft(o, o.soft, tick);
+        job.signal.throwIfAborted();
+        // the status has the reason
+        if (o.soft?.failed) throw new Error(status.textContent ?? '');
+        return c2d;
       },
       progress: (done) => {
         const left = ((performance.now() - t0) / done) * (frames - done) / 1000;
@@ -806,7 +896,7 @@ async function render() {
  *  canvas gives its image in the same task. */
 function copyFrame() {
   const o = open;
-  if (!o || lastTick < 0) return;
+  if (!o || lastTick < 0 || (o.soft && !o.soft.shown)) return;
   if (o.gpu) paint(o, lastTick);
   const canvas = o.gpu ? gpuCanvas : c2d;
   const png = Promise.withResolvers<Blob>();
