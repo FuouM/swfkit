@@ -3,7 +3,7 @@
 // blends them one by one.
 import { expect, test } from 'bun:test';
 import { BLEND_MODE } from '../src/glsl';
-import { composite, cover, CxBytes, cxFloat, faded, groupFilters, maskAdd, maskEnd, maskOpen, Paint, Samples, SolidPaint, warp } from '../src/soft';
+import { BitmapPaint, composite, cover, CxBytes, cxFloat, faded, GradientPaint, groupFilters, maskAdd, maskEnd, maskOpen, Paint, Samples, SolidPaint, warp } from '../src/soft';
 
 const SS = 4, W = 13, H = 9;
 /** The box of the buffers: it does not start at px 0 of the frame. */
@@ -267,5 +267,57 @@ test('a 3D picture covers the samples whose centre is in it', () => {
       const inside = sx >= x0 && sy >= y0 && sx < x1 && sy < y1 && w > 0 && u >= 0 && v >= 0 && u < pw && v < ph;
       expect(sample(t, at(sx, sy))[3]).toBe(inside ? 255 : 0);
     }
+  }
+});
+
+/** `row` of a paint gives the colours of `at`. */
+function rows(p: Paint, x: number, n: number) {
+  const out = new Int32Array(n);
+  for (const y of [-3, 0, 1, 8, 40]) {
+    p.row(x, y, n, out);
+    for (let i = 0; i < n; i++) {
+      p.at(x + i, y);
+      expect(out[i]).toBe(p.c[0]! | (p.c[1]! << 8) | (p.c[2]! << 16) | (p.c[3]! << 24));
+    }
+  }
+}
+
+test('a row of a gradient has the colours of its px', () => {
+  const rnd = random(8), p = new GradientPaint();
+  p.ramp = Uint8Array.from({ length: 257 * 4 }, () => rnd(256));
+  for (const kind of [1, 2, 3]) for (const spread of [0, 1, 2]) for (let k = 0; k < 6; k++) {
+    p.kind = kind;
+    p.spread = spread;
+    p.focal = kind === 3 ? (rnd(250) - 125) / 256 : 0;
+    const s = () => (rnd(2001) - 1000) / 40000;
+    p.ia = s(); p.ib = s(); p.ic = s(); p.id = s(); p.itx = s() * 40; p.ity = s() * 40;
+    rows(p, -5, 60);
+  }
+});
+
+test('a row of a bitmap fill has the colours of its px', () => {
+  const rnd = random(9), p = new BitmapPaint();
+  p.w = 11;
+  p.h = 9;
+  p.data = Uint8Array.from({ length: p.w * p.h * 4 });
+  for (let i = 0; i < p.w * p.h; i++) p.data.set(colour(rnd), i * 4);
+  p.runsW = 50;
+  const runs = Uint8Array.from({ length: 50 * 30 }, () => (rnd(3) ? 255 : 0));
+  const change = { rm: 0.6, gm: 1.2, bm: 1, am: 0.8, ra: 20, ga: -9, ba: 0, aa: 5 };
+  for (const mixing of [0, 1, 2]) for (const smoothing of [false, true]) for (const repeat of [false, true]) for (const how of [0, 1, 2, 3, 4]) {
+    p.mixing = mixing;
+    p.smoothing = smoothing;
+    p.repeat = repeat;
+    p.edge = !repeat;
+    p.rim = smoothing && !repeat ? rnd(4) : 0;
+    p.fade = how === 1 ? 100 : 0;
+    p.cxf = how === 2 ? 2 : how >= 3 ? 1 : 0;
+    p.runs = how === 4 ? runs : null;
+    p.cx.set(how >= 2 ? change : undefined);
+    const s = () => rnd(1 << 18) - (1 << 17);
+    p.steps.set([s(), s() >> 2, s() >> 2, s()]);
+    p.start.set([s() * 3, s() * 3]);
+    p.ia = 0.1; p.ib = 0.02; p.ic = -0.01; p.id = 0.09; p.itx = 1; p.ity = 1;
+    rows(p, -4, 40);
   }
 });
