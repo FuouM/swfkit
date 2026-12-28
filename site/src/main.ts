@@ -973,6 +973,11 @@ document.addEventListener('keydown', (e) => {
   // the control keeps its own keys
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  // the keys that switch something on and off act once while they are held
+  if (e.repeat && [' ', 'k', 'm', 'f', 'l'].includes(k)) {
+    e.preventDefault();
+    return;
+  }
   if (k === ' ' || k === 'k') setPlaying(!playing);
   else if (k === 'ArrowLeft') setTime(time() - 5);
   else if (k === 'ArrowRight') setTime(time() + 5);
