@@ -222,6 +222,7 @@ These are places to look at, not errors: a door post is a seam, and a figure tha
   - Art that the bars or the stage edges hid, and that the movie does not have, is added in `mods/chirumiru/art.ts` and in the edits of `wide.ts`: the right half of Reimu (58 s), the ribbon of Cirno in her close up (80 s), her fists (92 and 93 s), a wing, a forearm. Reimu is drawn by hand (`draw`: a path from drawing commands) round the face of Marisa beside her, whose jaw is the same. The other parts come from the art of the movie: a ribbon or a fist of another shape, a line that goes on.
   - The lyric line moves up into the bottom of the picture, with the edges of `sub.ts`. Two lines move up more than one. In shots with text at the bottom of the picture (dialogue, a numbered list), it goes to the top. A line never changes its place while it shows. The note "This work is fiction" goes to the lower left corner.
   - The end card uses the whole stage. There the mod shows the stage height, widened to 16:9.
+  - What starts just outside the band and comes in (the brain of Cirno, the curtain) starts further out, at the edge of the wide picture (`ENTRIES`). It stops at the tick and the place of the movie.
 
 ## The mods of iosys_toho9_sansuukyoushitsu
 
