@@ -76,3 +76,10 @@ test('a side that stands still while the picture beside it moves', () => {
   const found = brief(check(Array.from({ length: 30 }, (_, t) => stripes(t))).filter((f) => f.rule === 'still'));
   expect(found.map(([, side]) => side)).toEqual(['left', 'right']);
 });
+
+test('a light line at the edge of the frame', () => {
+  const lined = fill(sky.slice(), { x0: 0, y0: 0, x1: SIZE.width, y1: 1 }, [110, 160, 210]);
+  expect(brief(check([lined, lined, lined, lined, sky]))).toEqual([['line', 'top', 2, 3]]);
+  // a line that passes by is none
+  expect(check([sky, lined, lined, sky, sky]).filter((f) => f.rule === 'line')).toEqual([]);
+});

@@ -12,6 +12,7 @@ export const RULES = {
   flash: 'the side is another picture for one tick',
   empty: 'the art ends in a straight cut inside the frame, with black or the colour of the stage beyond it',
   seam: 'a long straight upright or level edge in the side or at the edge of the old picture (art that ends in a cut)',
+  line: 'the outermost row or column of pixels has another colour than the ones beside it (a gap thinner than a pixel, or art that stops just before the edge)',
   still: 'the picture moves and the side does not',
   changed: 'the mods change the old picture itself',
 } as const;
@@ -21,7 +22,7 @@ export type SideName = 'left' | 'right' | 'top' | 'bottom';
 export interface Finding { rule: Rule; side: SideName | 'picture'; from: number; to: number; /** The worst tick. */ at: number; score: number; /** `seam`: its x or y in px of the frame. */ line?: number }
 
 /** The score from which a rule reports a tick (a part of the side: 0..1). */
-const LEVEL: Record<Rule, number> = { pop: 0.15, flash: 0.1, empty: 0.15, seam: 0.4, still: 0.5, changed: 0.12 };
+const LEVEL: Record<Rule, number> = { pop: 0.15, flash: 0.1, empty: 0.15, seam: 0.4, line: 0.35, still: 0.5, changed: 0.12 };
 /** Cells of about this many px. */
 const CELL = 10;
 /** A cell changed when its mean difference is more than this (0..255). */
@@ -32,6 +33,9 @@ const SAME = 24;
 const GAP = 3;
 /** The ticks of the `still` rule. */
 const STILL = 15;
+/** The ticks for which a line stays at the edge before the `line` rule reports it: what passes by is gone sooner. */
+const LINE = 3;
+const SIDES: readonly SideName[] = ['left', 'right', 'top', 'bottom'];
 
 const pixelDiff = (a: Uint8Array, i: number, b: ArrayLike<number>, j: number) =>
   Math.max(Math.abs(a[i]! - b[j]!), Math.abs(a[i + 1]! - b[j + 1]!), Math.abs(a[i + 2]! - b[j + 2]!));
@@ -101,6 +105,7 @@ export class Checker {
   private middle: Area[];
   private last: { tick: number; wide: Uint8Array }[] = [];
   private moves = new Map<SideName, { near: number; side: number }[]>();
+  private lines = new Map<SideName, number>();
   private open = new Map<string, Finding>();
   readonly findings: Finding[] = [];
 
@@ -171,6 +176,16 @@ export class Checker {
     return { score, line };
   }
 
+  /** The part of the edge of the frame whose outermost pixel differs from the next one, where the next two are the same. */
+  private line(px: Uint8Array, name: SideName): number {
+    const { width, height } = this.size, upright = name === 'left' || name === 'right';
+    const long = upright ? height : width, last = (upright ? width : height) - 1, back = name === 'right' || name === 'bottom';
+    const at = (k: number, v: number) => { const u = back ? last - k : k; return (upright ? v * width + u : u * width + v) * 3; };
+    let n = 0;
+    for (let v = 0; v < long; v++) if (pixelDiff(px, at(0, v), px, at(1, v)) > 8 && pixelDiff(px, at(1, v), px, at(2, v)) <= 2) n++;
+    return n / long;
+  }
+
   /** The next tick. The frames may be used again by the caller after `add` returns. */
   add(tick: number, pair: Pair) {
     const wide = pair.wide.slice();
@@ -179,6 +194,11 @@ export class Checker {
       this.report('empty', side.name, tick, this.gap(wide, side));
       const s = this.seam(wide, side);
       this.report('seam', side.name, tick, s.score, s.line);
+    }
+    for (const name of SIDES) {
+      const score = this.line(wide, name), held = score < LEVEL.line ? 0 : (this.lines.get(name) ?? 0) + 1;
+      this.lines.set(name, held);
+      if (held >= LINE) this.report('line', name, tick, score);
     }
     this.last.push({ tick, wide });
     const [p0, p1, p2] = this.last;

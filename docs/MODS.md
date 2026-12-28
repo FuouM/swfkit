@@ -192,6 +192,7 @@ It draws the movie with and without the mods in a headless Chrome (no GPU needed
 | `flash` | the side is another picture for one tick | a loop that starts again inside the wide picture |
 | `empty` | the art ends in a straight cut, with black or the stage colour beyond | a background that ends near the stage: make it longer |
 | `seam` | a long straight edge in the side or at the edge of the old picture | the same, or two parts that do not meet |
+| `line` | the outermost row or column of pixels has another colour for 3 ticks or more | a background that starts a quarter of a pixel inside the box, or stops 2 px before its edge |
 | `still` | the picture moves and the side does not | a ground that was scaled to the box and lost its zoom |
 | `changed` | the mod changes the old picture itself | an edit that hits more than the sides |
 
