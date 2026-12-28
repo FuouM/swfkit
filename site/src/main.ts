@@ -23,6 +23,7 @@ import { GROUP_MARGIN, SwfGpuRenderer } from '../../src/gpu';
 import { loadModMedia, loadSwfMovie, videoFrames, type SwfMedia } from '../../src/library';
 import { modPlayback, type ModPlayer } from '../../src/mod';
 import { clipPlayback, frameAt, type SwfPlayer } from '../../src/play';
+import { SamePicture } from '../../src/same';
 import { ScanAhead, ScanPool } from '../../src/scanpool';
 import { MODS } from '../../mods/index';
 import { INDEX_FILE, type MovieEntry } from '../../tools/pages/movies';
@@ -135,6 +136,8 @@ interface Open {
   gpu: SwfGpuRenderer | null;
   /** The scans ahead of playback for the GPU renderer. */
   ahead: ScanAhead | null;
+  /** Knows the picture on the canvas. */
+  same: SamePicture;
   ref: SwfRenderer | null;
   audio: HTMLAudioElement | null;
   /** Video streams with a decode under way. */
@@ -300,6 +303,7 @@ function attachRenderer(o: Open, render = false) {
   o.gpu = null;
   o.ahead = null;
   o.ref = null;
+  o.same.reset();
   const useGpu = rendererSel.value === 'gpu';
   const [bw, bh, aw, ah] = bufferSize(o.stage.width / 20, o.stage.height / 20, useGpu, render ? Number(resSel.value) || RENDER_RES : undefined);
   const w = render ? Math.max(2, bw & ~1) : bw, h = render ? Math.max(2, bh & ~1) : bh;
@@ -384,7 +388,7 @@ async function openMovie(m: MovieEntry, startAt = 0, ids?: string[]) {
     if (pb.modded) await loadModMedia(url, pb.modded.doc, media);
     const o: Open = {
       movie: m, doc, ...pb,
-      media, view: fitView(doc.stage, 1, 1), px: 0, w: 1, h: 1, gpu: null, ahead: null, ref: null, audio: null, decoding: new Set(),
+      media, view: fitView(doc.stage, 1, 1), px: 0, w: 1, h: 1, gpu: null, ahead: null, same: new SamePicture(), ref: null, audio: null, decoding: new Set(),
     };
     showMods(o);
     if (m.sound) {
@@ -505,8 +509,9 @@ function draw(t: number, still: boolean) {
     // a paused frame waits for its video frames, then draws once more
     void feedVideo(o, tick, true).then(() => { if (open === o && !playing) paint(o, tick); });
   } else void feedVideo(o, tick, false);
-  if (tick === lastTick && !still && !o.media.videos.size) return;
-  paint(o, tick);
+  const always = still || o.media.videos.size > 0;
+  if (tick === lastTick && !always) return;
+  paint(o, tick, always);
 }
 
 /** The view (twips to buffer px) and px (buffer px per stage px) of tick `tick`: a mod can crop or pan. */
@@ -521,10 +526,14 @@ function scanAhead(o: Open, tick: number) {
   if (o.gpu && o.ahead) o.ahead.run(o.gpu, tick, o.offset + o.movie.play.frames - 1, (t) => viewAt(o, t));
 }
 
-function paint(o: Open, tick: number) {
+/** Shows `tick`. A tick with the picture that is on the canvas draws only when `always` is true. */
+function paint(o: Open, tick: number, always = true) {
   const t0 = performance.now();
   const { view, px } = viewAt(o, tick);
-  if (o.gpu) {
+  const repeat = o.same.next(o.player.at(tick), view, px) && !always;
+  if (repeat) {
+    // the canvas keeps its picture
+  } else if (o.gpu) {
     o.gpu.begin(BG);
     o.gpu.draw(tick, view, px);
     o.gpu.end(out);
