@@ -18,6 +18,13 @@
     color: var(--sw-ok);
   }
 
+  /* a link that looks like the menu buttons beside it */
+  .swf-source {
+    display: inline-flex;
+    align-items: center;
+    text-decoration: none;
+  }
+
   .swf-body {
     flex: 1 1 auto;
     min-height: 0;
