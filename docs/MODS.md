@@ -34,7 +34,7 @@ export default defineMod({
 });
 ```
 
-Then add the mod to the list of its movie in `mods/index.ts`. The order of that list is the order in which the mods apply.
+Then add the mod to the list of its movie in `mods/<movie>/index.ts`. The order of that list is the order in which the mods apply. The first mod of a movie also needs a line for the movie in `mods/index.ts` (the mods of all movies, for tools and tests) and one in `mods/load.ts` (the player loads the mods of a movie when it opens). `test/mods-load.test.ts` compares the two.
 
 The fields of a mod:
 
@@ -142,7 +142,7 @@ Look at the English text and the Japanese text side by side at the size of the p
 
 ## Surprises
 
-Some movies have hidden parts that a click shows. Their scripts are ActionScript, which swfkit does not run. A module `mods/<movie>/surprises.ts` describes them (`Surprises` in `mods/surprise.ts`), and `SURPRISES` in `mods/index.ts` lists it.
+Some movies have hidden parts that a click shows. Their scripts are ActionScript, which swfkit does not run. A module `mods/<movie>/surprises.ts` describes them (`Surprises` in `mods/surprise.ts`), and `mods/<movie>/index.ts` exports it as `surprises` (`SURPRISES` in `mods/index.ts` lists them).
 
 - `list`: the surprises in the order of the movie, each with a title and the ticks on which a click counts.
 - `targets(doc, root)`: the places that take a click on a tick, found in its display list. `hit` is the click area. `mark` is the place of the highlight, when it is not the click area. `sound` is a sound character that the click plays.

@@ -2,7 +2,7 @@
 import type { SwfDoc } from '../../src/format/doc';
 import { modPlayback, type ModPlayer } from '../../src/mod';
 import { clipPlayback, type SwfPlayer } from '../../src/play';
-import { MODS } from '../../mods/index';
+import { modsOf } from '../../mods/load';
 import type { Clicks, Surprises } from '../../mods/surprise';
 
 export interface Playback {
@@ -18,9 +18,9 @@ export interface Playback {
 }
 
 /** The playback of movie `name` with the mods `ids` that it has (none: the movie's own player), with steady lines when
- *  `steady` is true. A mod with the pen `exact` has them always. The surprises `secrets` come after the mods. */
+ *  `steady` is true. `loadMods(name)` is done before. A mod with the pen `exact` has them always. The surprises `secrets` come after the mods. */
 export function playbackOf(name: string, doc: SwfDoc, ids: readonly string[], secrets: { def: Surprises; clicks: Clicks } | null, steady: boolean): Playback {
-  const mods = (MODS[name] ?? []).filter((d) => ids.includes(d.id));
+  const mods = modsOf(name).mods.filter((d) => ids.includes(d.id));
   if (!mods.length && !secrets) {
     const pb = clipPlayback(doc);
     if (steady) pb.player.pen = 'exact';

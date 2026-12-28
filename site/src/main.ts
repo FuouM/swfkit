@@ -7,7 +7,7 @@
 // The drawing buffer has the stage aspect. Its size: RES "Screen" takes the device px of the picture area (CSS px times
 // devicePixelRatio, again after each resize), a fixed height takes that many px. The GPU targets have FLASH_GRID x
 // FLASH_GRID samples per px, so a size over the WebGL limit is made smaller (the title shows it).
-// ?m=<name> opens a movie, &t=<seconds> starts it there, &mods=<id,id> turns on mods of the movie (mods/index.ts;
+// ?m=<name> opens a movie, &t=<seconds> starts it there, &mods=<id,id> turns on mods of the movie (mods/load.ts;
 // the Mods menu, kept per movie). Keys (as pve's player): Space or K play/pause, Left/Right 5 s, J back 10 s,
 // Home/End, 0-9 a tenth of the movie, PageUp/PageDown the movie before/after, Up/Down volume, M mute, L loop, < and >
 // speed, F fullscreen, comma and period one frame back and on (they pause). Render video writes the movie to an MP4
@@ -24,7 +24,7 @@ import { loadModMedia, loadSwfMovie, videoFrames, type SwfMedia } from '../../sr
 import { frameAt } from '../../src/play';
 import { SamePicture } from '../../src/same';
 import { ScanAhead, ScanPool } from '../../src/scanpool';
-import { MODS, SURPRISES } from '../../mods/index';
+import { loadMods, modsOf } from '../../mods/load';
 import { click, isFound, type Surprises, type Target } from '../../mods/surprise';
 import { INDEX_FILE, type MovieEntry } from '../../tools/pages/movies';
 import { attachPlayer, formatTime, TRANSPORT_ICONS as ICON } from 'soulwindow/runtime';
@@ -319,7 +319,7 @@ function renderInfo(o: Open) {
     ['Sound', m.sound ? 'sound.webm (streams and event sounds, mixed)' : 'none'],
     ['Video', m.video ? 'embedded video' : 'none'],
     ['Not drawn', unsupported.length ? unsupported.join(', ') : 'nothing'],
-    ['Mods', o.mods.length ? (MODS[m.name] ?? []).filter((d) => o.mods.includes(d.id)).map((d) => d.title).join(' + ') : `none${MODS[m.name]?.length ? ' (Original)' : ''}`],
+    ['Mods', o.mods.length ? modsOf(m.name).mods.filter((d) => o.mods.includes(d.id)).map((d) => d.title).join(' + ') : `none${modsOf(m.name).mods.length ? ' (Original)' : ''}`],
     ['About', 'swfkit draws each frame from the shapes, texts and bitmaps of the movie, as Adobe Flash Player draws them. No ActionScript runs and no Flash Player code is used'],
   ];
   info.innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('');
@@ -417,7 +417,7 @@ function applyAudio() {
 /** Shows the mods of the open movie in the menu and the URL. */
 function showMods(o: Open) {
   history.replaceState(null, '', `?m=${encodeURIComponent(o.movie.name)}${o.mods.length ? `&mods=${o.mods.join(',')}` : ''}`);
-  modsMenu.set(MODS[o.movie.name] ?? [], o.mods);
+  modsMenu.set(modsOf(o.movie.name).mods, o.mods);
 }
 
 /** Opens movie `m` at `startAt` s with the mods `ids` (default: the mods kept for the movie). */
@@ -432,9 +432,8 @@ async function openMovie(m: MovieEntry, startAt = 0, ids?: string[]) {
   showStatus('Loading...');
   try {
     const url = `${MOVIES}${encodeURIComponent(m.name)}/`;
-    const { doc, media } = await loadSwfMovie(url);
+    const [{ doc, media }, { surprises: def }] = await Promise.all([loadSwfMovie(url), loadMods(m.name)]);
     if (seq !== loadSeq) { for (const v of media.videos.values()) v.dispose(); return; }
-    const def = SURPRISES[m.name];
     const secrets: Secrets | null = def ? { def, clicks: new Map(), found: new Set() } : null;
     const pb = playbackOf(m.name, doc, ids ?? (store.get(`mods.${m.name}`) ?? '').split(',').filter(Boolean), secrets, steadyLines.checked);
     if (pb.modded) await loadModMedia(url, pb.modded.doc, media);
