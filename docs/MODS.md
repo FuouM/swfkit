@@ -174,6 +174,7 @@ Look at the English text and the Japanese text side by side at the size of the p
 
 ## The mods of iosys_toho9_sansuukyoushitsu
 
+- `clean`: no lyric line. The movie has a switch for the line at its top right, which its scripts work. The mod shows what the switch shows: the line goes and the switch says "Lyric off". With `wide`, the captions stay where the movie has them.
 - `wide`: 16:9. The mod removes the two bars and shows the whole picture (y 23..336 px) and 38 px more on each side.
   - A background that ends near the edge of the stage stretches a little. The garden, the forest behind Suwako and the wall with the octagonal window keep their form (`sides.ts`): the garden already fills the picture, the forest goes on with the long forest of the first shot, and the wall gets more panel and rail.
   - The movie drops some objects at the edge of its stage while they still move: Marisa on the title, the bus, the passengers, Eirin, Cirno. `TRAVELS` in `sides.ts` lists them. They go on at their speed to the edge of the 16:9 box.

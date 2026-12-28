@@ -9,6 +9,12 @@ import { lettering, restyle, type LetterStyle, type Paint } from '../letter';
  *  the colour of the label. */
 export type Look = Omit<LetterStyle, 'size' | 'width' | 'x' | 'y' | 'face' | 'align'> & { face?: Paint };
 
+/** The lyric line (root depth). */
+export const LYRIC = 241;
+/** The switch of the lyric line (root depth), and its button "Lyric on" (depths from the root). The button covers
+ *  "Lyric off" while the line is on. The `clean` mod removes it. */
+export const SWITCH = 259, LYRIC_ON: readonly number[] = [SWITCH, 4];
+
 /** The ticks of the loader at the start (the choice of quality LOW / MEDIUM / HIGH and the load bar): the mods show
  *  them black, as the tick after them. */
 export const LOADER_TICKS = 3;
