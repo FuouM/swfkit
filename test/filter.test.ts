@@ -2,7 +2,7 @@
 // a chart of bars and squares with blur, glow and drop shadow filters.
 import { expect, test } from 'bun:test';
 import type { Filter } from '../src/format/doc';
-import { blurs, blurWidth, boxBlur, filterReach, mul255, runFilters, shadowAlpha, shadowTaps, strength88, strong, under } from '../src/filter';
+import { blurs, blurWidth, boxBlur, filterReach, mul255, runFilters, shadowAlpha, shadowPlanes, shadowTaps, strength88, strong, under } from '../src/filter';
 
 /** A plane of `w` x `h` zeros with the px x0..x1, y0..y1 (the last ones not included) at 255. */
 function plane(w: number, h: number, x0: number, y0: number, x1: number, y1: number): Uint8Array {
@@ -104,4 +104,71 @@ test('a glow around a square, on straight RGBA px', () => {
   expect([at(inner, 4, 8)[3], at(inner, 5, 8)[3], at(inner, 7, 8)]).toEqual([0, 255, [0, 0, 255, 255]]);
   expect([Math.round((at(inner, 5, 8)[0]! * 255) / 255), at(inner, 6, 8)[0]]).toEqual([95, 31]);
   expect(runFilters(px.slice(), w, w, [{ type: 'convolution', cols: 1, rows: 1, divisor: 1, bias: 0, matrix: [1], color: [0, 0, 0, 0], clamp: true, preserveAlpha: true }], 1)).toEqual(['convolution']);
+});
+
+/** One pass of a box blur as its rule says it: the sum over the box of each px. The oracle of the running sums. */
+function slowPass(src: Uint8Array, w: number, h: number, box: number, down: boolean): Uint8Array {
+  const out = new Uint8Array(src.length), r = (box - 1) / 2, full = Math.floor(r), part = r - full;
+  const at = (x: number, y: number) => (x < 0 || y < 0 || x >= w || y >= h ? 0 : src[y * w + x]!);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const v = (d: number) => (down ? at(x, y + d) : at(x + d, y));
+    let s = 0;
+    for (let d = -full; d <= full; d++) s += v(d);
+    s += part * v(-full - 1);
+    s += part * v(full + 1);
+    out[y * w + x] = Math.floor(s / box + 1e-9);
+  }
+  return out;
+}
+
+/** Noise with empty and full parts, the same on each run. */
+function noise(n: number, seed: number): Uint8Array {
+  let s = seed;
+  return Uint8Array.from({ length: n }, () => {
+    s = (Math.imul(s, 1103515245) + 12345) >>> 0;
+    const v = (s >>> 16) & 1023;
+    return v < 256 ? 0 : v > 767 ? 255 : v - 512 & 255;
+  });
+}
+
+test('the running sums of a blur give the sum over the box of each px', () => {
+  for (const [w, h] of [[23, 17], [1, 9], [9, 1], [40, 5]] as const) {
+    for (const [wx, wy, passes] of [[2, 2, 1], [3, 1, 2], [1, 4.5, 3], [7.25, 5.6, 2], [60, 33.3, 1], [1.1, 1.1, 1]] as const) {
+      let want = noise(w * h, w * 31 + h);
+      const got = boxBlur(want.slice(), w, h, wx, wy, passes);
+      for (let p = 0; p < passes && wx > 1; p++) want = slowPass(want, w, h, wx, false);
+      for (let p = 0; p < passes && wy > 1; p++) want = slowPass(want, w, h, wy, true);
+      expect(got).toEqual(want);
+    }
+  }
+});
+
+test('a shadow takes its four px, with 0 outside the plane', () => {
+  const w = 13, h = 11, p = noise(w * h, 5);
+  const at = (x: number, y: number) => (x < 0 || y < 0 || x >= w || y >= h ? 0 : p[y * w + x]!);
+  for (const [angle, d] of [[0.7, 3.3], [3.9, 4.1], [2.2, 0.4], [5.5, 30], [0, 13], [1.5708, 11]] as const) {
+    const t = shadowTaps(angle, d, 1), got = shadowAlpha(p, w, h, t);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const sx = x - t.ix, sy = y - t.iy;
+      expect(got[y * w + x]).toBe((at(sx - 1, sy - 1) * t.far + at(sx, sy - 1) * t.up + at(sx - 1, sy) * t.left + at(sx, sy) * t.near) >> 8);
+    }
+  }
+});
+
+test('a glow or shadow gives each px its rule', () => {
+  const n = 256;
+  for (const inner of [false, true]) for (const knockout of [false, true]) for (const hideObject of [false, true]) {
+    const f = { type: 'dropShadow', color: [200, 90, 255, 180], blurX: 1, blurY: 1, angle: 0, distance: 0, strength: 1.7, inner, knockout, hideObject, passes: 1 } satisfies Filter;
+    const alpha = noise(n, 9), planes = [1, 2, 3].map((k) => noise(n, k).map((v, i) => Math.min(v, alpha[i]!))), got = [...planes.map((q) => q.slice()), alpha.slice()];
+    shadowPlanes(got, 16, 16, f, 1);
+    const col = [...f.color.slice(0, 3).map((v) => mul255(v, 180)), 180], alone = knockout || hideObject;
+    for (let i = 0; i < n; i++) {
+      const sa = alpha[i]!, a = strong(inner ? 255 - sa : sa, strength88(1.7)), ga = mul255(180, a);
+      for (let c = 0; c < 4; c++) {
+        const g = mul255(col[c]!, a), v = c < 3 ? planes[c]![i]! : sa;
+        const o = inner ? (alone ? mul255(g, sa) : c === 3 ? sa : mul255(g, sa) + mul255(v, 255 - ga)) : knockout ? mul255(g, 255 - sa) : alone ? g : v + under(g, sa);
+        expect(got[c]![i]).toBe(Math.min(255, o));
+      }
+    }
+  }
 });
