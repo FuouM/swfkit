@@ -5,7 +5,11 @@ import { POP } from '../fonts/pop';
 import type { Edge } from '../letter';
 import type { SubStyle } from '../sub';
 
-/** The lines of the movie, by character id: static texts at root depth 371. */
+/** The lyric line (root depth). */
+export const LYRIC = 371;
+/** The lyric captions over the shot of the straw doll, by character id: shapes of the root. */
+export const DOLL_CAPTIONS: readonly number[] = [60, 63, 67, 68];
+/** The lines of the movie, by character id: static texts at root depth `LYRIC`. */
 export const LYRICS: readonly number[] = [378, 457, 514, 573, 610, 648, 674, 738, 745, 755];
 
 const SLATE: Rgba = [89, 85, 110, 255], PINK: Rgba = [240, 84, 138, 255];

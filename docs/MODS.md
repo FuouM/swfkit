@@ -179,3 +179,7 @@ Look at the English text and the Japanese text side by side at the size of the p
   - A background that ends near the edge of the stage stretches a little. The garden, the forest behind Suwako and the wall with the octagonal window keep their form (`sides.ts`): the garden already fills the picture, the forest goes on with the long forest of the first shot, and the wall gets more panel and rail.
   - The movie drops some objects at the edge of its stage while they still move: Marisa on the title, the bus, the passengers, Eirin, Cirno. `TRAVELS` in `sides.ts` lists them. They go on at their speed to the edge of the 16:9 box.
   - The lyric line moves up into the bottom of the picture, and in the chorus over the band of "◎バカ". Captions at the bottom of the picture move up over it (`CAPTIONS` in `wide.ts`).
+
+## The mods of lroom_marisa_stole
+
+- `clean`: no lyric lines. The line under the picture and the captions over the shot of the straw doll go. Words that are part of the picture stay (the count, the speech bubbles, the big words). It applies before `english`, because it finds the captions by the characters of the movie. With `wide`, the big words at 84 s keep their size, as there is no line to make room for.
