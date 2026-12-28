@@ -4,7 +4,7 @@
 // in a straight vertical edge: the mod draws them wider. Of each such shape it keeps a copy whose lines and colours go
 // on past that edge in their own directions (edges.ts `extendEdge`), to the edge of the box. An object gets the
 // wide copy while that edge is outside the stage, so art that moves in from the side keeps its leading edge. Rows of
-// copies (the circles of the wipes, the row of Reimus in the band) get more copies at their own period (`ROWS`).
+// copies (the circles of the wipes) get more copies at their own period (`ROWS`).
 // Shots whose art cannot go on so get shapes of their own (art.ts).
 import type { Matrix, Rect, Shape, SwfDoc } from '../../src/format/doc';
 import { IDENTITY } from '../../src/format/reader';
@@ -169,9 +169,9 @@ const BAND_TICKS = [2150, 2880];
 const PANEL_K = 1.35;
 
 /** Rows of equal objects at the root, `shift` twips long: the mod adds a copy of each object one `shift` to the left
- *  and one to the right, where the copy is in the box. `chars`: the objects of the row. Without it, the row is each
- *  character that the root shows a multiple of 8 times (the row of Reimus: 4 Reimus and their 4 shadows). */
-interface Row { from: number; to: number; shift: number; chars?: ReadonlySet<number> }
+ *  and one to the right, where the copy is in the box. `chars`: the objects of the row. The row of 4 Reimus in the band
+ *  is not one of these: a copy would show only a cut-off part of a Reimu at each edge of the box. */
+interface Row { from: number; to: number; shift: number; chars: ReadonlySet<number> }
 /** The circles of the wipes (three steps of one circle). */
 const WIPE = new Set([302, 303, 304]);
 const ROWS: Row[] = [
@@ -179,8 +179,6 @@ const ROWS: Row[] = [
   { from: 1410, to: 1446, shift: 9504, chars: WIPE },
   // the wipe out of the sea: rows of 11 circles, 50 px apart
   { from: 1602, to: 1642, shift: 11000, chars: WIPE },
-  // the band: 4 Reimus 142.9 px apart
-  { from: 2150, to: 2880, shift: 11432 },
 ];
 
 /** The last panel of the comic strip (55..60 s): its mask, its art and its black border. The strip moves to the left
@@ -378,7 +376,6 @@ export default defineMod({
       return x1 > FULL.x && x0 < FULL.x + FULL.width;
     };
     const copies: Instance[] = [];
-    const counts = new Map<number, number>();
     return (tick, f) => {
       f.remove({ path: [FRAME] });
       f.swap(extraArt);
@@ -445,11 +442,8 @@ export default defineMod({
       const row = ROWS.find((x) => tick >= x.from && tick <= x.to);
       if (row) {
         copies.length = 0;
-        counts.clear();
-        if (!row.chars) for (const c of f.root.children.values()) counts.set(c.char, (counts.get(c.char) ?? 0) + 1);
         for (const c of f.root.children.values()) {
-          const n = counts.get(c.char) ?? 0;
-          if (row.chars ? !row.chars.has(c.char) : n < 8 || n % 8 !== 0) continue;
+          if (!row.chars.has(c.char)) continue;
           for (const dx of [-row.shift, row.shift]) {
             const matrix = { ...c.matrix, tx: c.matrix.tx + dx };
             if (!inView(matrix, c.char)) continue;
