@@ -2,10 +2,7 @@
 // MP4. The player draws each frame (with the renderer, the size and the mods that are on) and gives its canvas.
 // With the File System Access API (Chrome, Edge) the file goes to disk while it grows. Other browsers keep the file in
 // memory and download it at the end.
-import {
-  AudioBufferSource, BufferTarget, Mp4OutputFormat, Output, Quality, StreamTarget, VideoSample, VideoSampleSource,
-  getFirstEncodableAudioCodec, getFirstEncodableVideoCodec, type Target,
-} from 'mediabunny';
+import type { Target } from 'mediabunny';
 
 declare global {
   interface Window {
@@ -18,7 +15,6 @@ declare global {
 
 /** The sample rate of the sound of a render (Hz). */
 const RATE = 48000;
-const QUALITY = new Quality('high');
 
 export interface RenderJob {
   /** The frames of the video. */
@@ -64,7 +60,12 @@ async function loadSound(url: string, seconds: number): Promise<AudioBuffer> {
 /** Renders the job into `file`. Resolves when the file is complete. An abort stops the render and leaves no file
  *  in memory (a file on disk keeps the part written so far). */
 export async function renderVideo(job: RenderJob, file: RenderFile): Promise<void> {
-  const format = new Mp4OutputFormat();
+  // loaded here: most visits of the page render no video
+  const {
+    AudioBufferSource, BufferTarget, Mp4OutputFormat, Output, Quality, StreamTarget, VideoSample, VideoSampleSource,
+    getFirstEncodableAudioCodec, getFirstEncodableVideoCodec,
+  } = await import('mediabunny');
+  const QUALITY = new Quality('high'), format = new Mp4OutputFormat();
   const size = { width: job.width, height: job.height, quality: QUALITY };
   const vcodec = await getFirstEncodableVideoCodec(format.getSupportedVideoCodecs(), { ...size, frameRate: job.fps });
   if (!vcodec) throw new Error(`The browser cannot encode ${job.width}\u00d7${job.height} video for MP4`);
