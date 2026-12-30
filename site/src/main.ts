@@ -27,7 +27,7 @@ import { ScanAhead, ScanPool } from '../../src/scanpool';
 import { loadMods, modsOf } from '../../mods/load';
 import { click, isFound, type Surprises, type Target } from '../../mods/surprise';
 import { INDEX_FILE, type MovieEntry } from '../../tools/pages/movies';
-import { attachPlayer, formatTime, TRANSPORT_ICONS as ICON } from 'soulwindow/runtime';
+import { attachPlayer, formatTime, playerKey, TRANSPORT_ICONS as ICON, type PlayerKeys } from 'soulwindow/runtime';
 import { timeSeek } from 'soulwindow/vanilla';
 import { SoundClock } from './clock';
 import { mountModsMenu } from './mods-menu';
@@ -963,7 +963,13 @@ async function copyFrame() {
     copying = false;
   }
 }
-// the keys of pve's player; PageUp/PageDown step through the movies (pve: the sections of the song)
+/** The player that `playerKey` moves. PageUp and PageDown step through the movies. */
+const keys: PlayerKeys = {
+  toggle: () => setPlaying(!playing), time, duration, seek: setTime, frame: stepFrame, skip: step,
+  volume: (d) => setVolume(volume + d),
+  speed: (d) => setSpeed(SPEEDS[clamp(SPEEDS.findIndex((s) => s === speed) + d, 0, SPEEDS.length - 1)]!),
+  mute: () => btnMute.click(), full: () => frame.toggleFull(), loop: () => btnLoop.click(),
+};
 document.addEventListener('keydown', (e) => {
   // a render takes no keys but Esc, which cancels it
   if (rendering) {
@@ -977,34 +983,7 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     return;
   }
-  if (e.ctrlKey || e.altKey || e.metaKey) return;
-  // the control keeps its own keys
-  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
-  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-  // the keys that switch something on and off act once while they are held
-  if (e.repeat && [' ', 'k', 'm', 'f', 'l'].includes(k)) {
-    e.preventDefault();
-    return;
-  }
-  if (k === ' ' || k === 'k') setPlaying(!playing);
-  else if (k === 'ArrowLeft') setTime(time() - 5);
-  else if (k === 'ArrowRight') setTime(time() + 5);
-  else if (k === 'j') setTime(time() - 10);
-  else if (k === ',') stepFrame(-1);
-  else if (k === '.') stepFrame(1);
-  else if (k === 'PageUp') step(-1);
-  else if (k === 'PageDown') step(1);
-  else if (k === 'Home') setTime(0);
-  else if (k === 'End') setTime(duration() - 0.5);
-  else if (k === 'ArrowUp') setVolume(volume + 0.1);
-  else if (k === 'ArrowDown') setVolume(volume - 0.1);
-  else if (k === 'm') btnMute.click();
-  else if (k === 'f') frame.toggleFull();
-  else if (k === 'l') btnLoop.click();
-  else if (k === '<' || k === '>') setSpeed(SPEEDS[clamp(SPEEDS.findIndex((s) => s === speed) + (k === '<' ? -1 : 1), 0, SPEEDS.length - 1)]!);
-  else if (k >= '0' && k <= '9') setTime((Number(k) / 10) * duration());
-  else return;
-  e.preventDefault();
+  playerKey(e, keys);
 });
 
 {
